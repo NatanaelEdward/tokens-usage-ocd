@@ -423,18 +423,6 @@ function renderTable(columns, rows) {
   return [fmt(columns.map((c) => c.label)), ...rows.map(fmt)]
 }
 
-const PERIOD_COLUMNS = (label, withShare = false) => [
-  { label, align: "left" },
-  { label: "Total", align: "right" },
-  { label: "Input", align: "right" },
-  { label: "Output", align: "right" },
-  { label: "Think", align: "right" },
-  { label: "Cache", align: "right" },
-  { label: "Steps", align: "right" },
-  { label: "Cost", align: "right" },
-  ...(withShare ? [{ label: "Share", align: "right" }] : []),
-]
-
 function numericCells(t) {
   return [
     formatCount(t.total),
@@ -475,14 +463,20 @@ function truncate(text, max) {
   return text.length > max ? text.slice(0, max - 1) + "…" : text
 }
 
-const METRIC_COLUMNS = [
-  { label: "Metric", align: "left" },
-  { label: "Value", align: "right" },
-]
+const VALUE_TITLES = ["Total", "Input", "Output", "Think", "Cache", "Steps", "Cost"]
+
+// Column metadata for the structured `table` payload (the GUI renders it with real aligned cells).
+function makeColumns(label, labelMono, withShare = false) {
+  return [
+    { title: label, align: "left", mono: labelMono },
+    ...VALUE_TITLES.map((title) => ({ title, align: "right", mono: true })),
+    ...(withShare ? [{ title: "Share", align: "right", mono: true }] : []),
+  ]
+}
 
 function metricRows(t) {
   return [
-    ["Requests", String(t.requests)],
+    ["Steps", String(t.requests)],
     ["Total", formatCount(t.total)],
     ["Input", formatCount(t.input)],
     ["Output", formatCount(t.output)],
@@ -491,6 +485,14 @@ function metricRows(t) {
     ["Cache write", formatCount(t.cacheWrite)],
     ["Cost", formatCost(t.cost)],
   ]
+}
+
+// Text-table rendering (for chat reports) from the same structured rows the GUI table uses.
+function renderRows(columns, rows) {
+  return renderTable(
+    columns.map((c) => ({ label: c.title, align: c.align })),
+    rows.map((r) => r.cells),
+  )
 }
 
 function stepWord(n) {
@@ -533,13 +535,22 @@ export function buildReport(view, ctx = {}) {
       months: { title: "Token usage by month", label: "Month", unit: "months", rows: views.months, max: MAX_MONTHS },
     }[view]
     if (spec.rows.length === 0) return { title: spec.title, lines: ["No token usage recorded yet."] }
-    const shown = spec.rows.slice(0, spec.max).map((r) => [r.key, ...numericCells(r.totals)])
+    const columns = makeColumns(spec.label, true)
+    const rows = spec.rows.slice(0, spec.max).map((r) => ({ cells: [r.key, ...numericCells(r.totals)] }))
     const rest = spec.rows.slice(spec.max)
     if (rest.length > 0) {
-      shown.push([`other (${rest.length} ${spec.unit})`, ...numericCells(sumTotals(rest.map((r) => r.totals)))])
+      rows.push({
+        cells: [`other (${rest.length} ${spec.unit})`, ...numericCells(sumTotals(rest.map((r) => r.totals)))],
+        muted: true,
+      })
     }
-    shown.push(["TOTAL", ...numericCells(views.all)])
-    return { title: spec.title, lines: [...renderTable(PERIOD_COLUMNS(spec.label), shown), "", NOTE] }
+    rows.push({ cells: ["TOTAL", ...numericCells(views.all)], accent: true })
+    return {
+      title: spec.title,
+      lines: [...renderRows(columns, rows), "", NOTE],
+      table: { columns, rows },
+      notes: [NOTE],
+    }
   }
 
   if (view === "session") {
@@ -547,20 +558,27 @@ export function buildReport(view, ctx = {}) {
     const t = views.session
     const s = sessions.find((x) => x && x.id === sessionID)
     const name = s && typeof s.title === "string" && s.title.trim() ? s.title.trim() : sessionID || "(no session)"
-    if (t.requests === 0) return { title, lines: [`Session: ${name}`, "", "No token usage recorded yet."] }
+    const heading = `Session: ${name}`
+    if (t.requests === 0) return { title, lines: [heading, "", "No token usage recorded yet."] }
     const ids = subtreeIds(sessions, sessionID)
     const models = modelTotals((entries ?? []).filter((e) => ids.has(e.sessionID)))
     const shared = sharedModelIds(models)
-    const rows = models.map((r) => [
-      truncate(modelLabel(r.providerID, r.modelID, shared), MAX_MODEL),
-      ...numericCells(r.totals),
-      shareText(r.totals.cost, t.cost),
-    ])
-    rows.push(["TOTAL", ...numericCells(t), shareText(t.cost, t.cost)])
+    const columns = makeColumns("Model", true, true)
+    const rows = models.map((r) => ({
+      cells: [
+        truncate(modelLabel(r.providerID, r.modelID, shared), MAX_MODEL),
+        ...numericCells(r.totals),
+        shareText(r.totals.cost, t.cost),
+      ],
+    }))
+    rows.push({ cells: ["TOTAL", ...numericCells(t), shareText(t.cost, t.cost)], accent: true })
     return {
       title,
-      lines: [`Session: ${name}`, "", ...renderTable(PERIOD_COLUMNS("Model", true), rows), "", NOTE],
+      lines: [heading, "", ...renderRows(columns, rows), "", NOTE],
       cards: cardsForTotals(t, `${modelWord(models.length)} · list price`),
+      heading,
+      table: { columns, rows },
+      notes: [NOTE],
     }
   }
 
@@ -568,21 +586,35 @@ export function buildReport(view, ctx = {}) {
     const title = "Token usage by session (+ subagents)"
     if (views.sessions.length === 0) return { title, lines: ["No token usage recorded yet."] }
     const totalCost = views.all.cost
-    const rows = views.sessions
-      .slice(0, MAX_SESSIONS)
-      .map((s) => [truncate(s.title, MAX_TITLE), ...numericCells(s.totals), shareText(s.totals.cost, totalCost)])
+    const columns = makeColumns("Session", false, true)
+    const rows = views.sessions.slice(0, MAX_SESSIONS).map((s) => ({
+      cells: [truncate(s.title, MAX_TITLE), ...numericCells(s.totals), shareText(s.totals.cost, totalCost)],
+    }))
     const rest = views.sessions.slice(MAX_SESSIONS)
     if (rest.length > 0) {
       const other = sumTotals(rest.map((r) => r.totals))
-      rows.push([`other (${rest.length} ${rest.length === 1 ? "session" : "sessions"})`, ...numericCells(other), shareText(other.cost, totalCost)])
+      rows.push({
+        cells: [
+          `other (${rest.length} ${rest.length === 1 ? "session" : "sessions"})`,
+          ...numericCells(other),
+          shareText(other.cost, totalCost),
+        ],
+        muted: true,
+      })
     }
-    rows.push(["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)])
+    rows.push({ cells: ["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)], accent: true })
     const cards = [
       { label: "Sessions", value: String(views.sessions.length), hint: "root sessions" },
       { label: "Total tokens", value: formatCount(views.all.total), hint: `${formatCount(views.all.cacheRead + views.all.cacheWrite)} cached` },
       { label: "Cost", value: formatCost(views.all.cost), hint: stepWord(views.all.requests) },
     ]
-    return { title, lines: [...renderTable(PERIOD_COLUMNS("Session", true), rows), "", NOTE], cards }
+    return {
+      title,
+      lines: [...renderRows(columns, rows), "", NOTE],
+      cards,
+      table: { columns, rows },
+      notes: [NOTE],
+    }
   }
 
   if (view === "models") {
@@ -592,42 +624,62 @@ export function buildReport(view, ctx = {}) {
     const totalCost = views.all.cost
     const shared = sharedModelIds(all)
     const labelOf = (r) => truncate(modelLabel(r.providerID, r.modelID, shared), MAX_MODEL)
-    const rows = all
-      .slice(0, MAX_MODELS)
-      .map((r) => [labelOf(r), ...numericCells(r.totals), shareText(r.totals.cost, totalCost)])
+    const columns = makeColumns("Model", true, true)
+    const rows = all.slice(0, MAX_MODELS).map((r) => ({
+      cells: [labelOf(r), ...numericCells(r.totals), shareText(r.totals.cost, totalCost)],
+    }))
     const rest = all.slice(MAX_MODELS)
     if (rest.length > 0) {
       const other = sumTotals(rest.map((r) => r.totals))
-      rows.push([`other (${rest.length} ${rest.length === 1 ? "model" : "models"})`, ...numericCells(other), shareText(other.cost, totalCost)])
+      rows.push({
+        cells: [
+          `other (${rest.length} ${rest.length === 1 ? "model" : "models"})`,
+          ...numericCells(other),
+          shareText(other.cost, totalCost),
+        ],
+        muted: true,
+      })
     }
-    rows.push(["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)])
+    rows.push({ cells: ["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)], accent: true })
     return {
       title,
-      lines: [...renderTable(PERIOD_COLUMNS("Model", true), rows), "", NOTE],
+      lines: [...renderRows(columns, rows), "", NOTE],
       cards: cardsForTotals(views.all, `${modelWord(all.length)} · Go + recorded`),
+      table: { columns, rows },
+      notes: [NOTE],
     }
   }
 
   if (view === "all") {
+    const columns = [
+      { title: "Metric", align: "left", mono: false },
+      { title: "Value", align: "right", mono: true },
+    ]
+    const rows = metricRows(views.all).map(([label, value]) => ({ cells: [label, value] }))
     return {
       title: "Token usage (all time)",
-      lines: [...renderTable(METRIC_COLUMNS, metricRows(views.all)), "", NOTE],
+      lines: [...renderRows(columns, rows), "", NOTE],
       cards: cardsForTotals(views.all, "Go + recorded"),
+      table: { columns, rows },
+      notes: [NOTE],
     }
   }
 
   // summary (default)
+  const columns = makeColumns("Period", true)
   const rows = [
-    ["Today", ...numericCells(views.today)],
-    ["This week", ...numericCells(views.week)],
-    ["This month", ...numericCells(views.month)],
-    ["This session", ...numericCells(views.session)],
-    ["All time", ...numericCells(views.all)],
+    { cells: ["Today", ...numericCells(views.today)] },
+    { cells: ["This week", ...numericCells(views.week)] },
+    { cells: ["This month", ...numericCells(views.month)] },
+    { cells: ["This session", ...numericCells(views.session)] },
+    { cells: ["All time", ...numericCells(views.all)] },
   ]
   return {
     title: "Token usage (all requests)",
-    lines: [...renderTable(PERIOD_COLUMNS("Period"), rows), "", NOTE],
+    lines: [...renderRows(columns, rows), "", NOTE],
     cards: summaryCards(views),
+    table: { columns, rows },
+    notes: [NOTE],
   }
 }
 

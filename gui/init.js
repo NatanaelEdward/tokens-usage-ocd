@@ -45,6 +45,9 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Token usage",
         lines: [],
         cards: [],
+        heading: "",
+        notes: [],
+        table: null,
         loading: false,
         queued: false,
         loadedKey: "",
@@ -71,6 +74,9 @@ module.exports = plugin.defineWindow((ctx) => {
               .filter((card) => card && typeof card.label === "string" && typeof card.value === "string")
               .map((card) => ({ label: card.label, value: card.value, hint: typeof card.hint === "string" ? card.hint : "" }))
           : []
+        state.heading = typeof output.heading === "string" ? output.heading : ""
+        state.notes = Array.isArray(output.notes) ? output.notes.filter((note) => typeof note === "string") : []
+        state.table = sanitizeTable(output.table)
         state.loadedKey = key
         state.failedKey = ""
       } catch (error) {
@@ -104,7 +110,17 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire()
   }
 
-  const TABLE_HEADER = /^(Period|Model|Session|Day|Week|Month) .*Cost$/
+  function sanitizeTable(raw) {
+    if (!raw || !Array.isArray(raw.columns) || !Array.isArray(raw.rows)) return null
+    const columns = raw.columns
+      .filter((column) => column && typeof column.title === "string")
+      .map((column) => ({ title: column.title, align: column.align === "right" ? "right" : "left", mono: column.mono === true }))
+    const rows = raw.rows
+      .filter((row) => row && Array.isArray(row.cells))
+      .map((row) => ({ cells: row.cells.map((cell) => String(cell)), accent: row.accent === true, muted: row.muted === true }))
+    if (columns.length < 2 || rows.length === 0) return null
+    return { columns, rows }
+  }
 
   function cardNode(card, index) {
     const children = [
@@ -115,7 +131,7 @@ module.exports = plugin.defineWindow((ctx) => {
       children.push(ui.text(card.hint, { size: 11, lineHeight: 15, color: "text-muted", noWrap: true, truncate: true }))
     }
     return ui.col(
-      { key: "card-" + index, grow: 1, minW: 0, gap: 2, px: 10, py: 8, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 6 },
+      { key: "card-" + index, grow: 1, shrink: true, minW: 0, gap: 2, px: 10, py: 8, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 6 },
       children,
     )
   }
@@ -136,43 +152,105 @@ module.exports = plugin.defineWindow((ctx) => {
     return lines
   }
 
-  function lineNode(text, key) {
-    if (text.trim() === "") return ui.box({ key, h: 8 })
-    if (text.length > 84) {
-      // Host text nodes do not wrap inside this panel, and one long line stretches the whole column
-      // (cards row included) past the panel edge. Wrap in code into fixed-width muted lines instead.
-      return ui.col(
-        { key, w: "full", px: 1, py: 1, gap: 0 },
-        wrapText(text, 82).map((chunk, index) =>
-          ui.box({ key: key + "-" + index, w: "full", minH: 16, gap: 0 }, [
-            ui.rich([{ text: chunk, color: "text-muted" }], {
-              mono: true,
-              size: 11,
-              lineHeight: 16,
-              noWrap: true,
-              wrap: false,
-              selectable: false,
-            }),
-          ]),
-        ),
-      )
-    }
-    if (text.startsWith("Session: ")) {
-      return ui.box({ key, w: "full", minH: 22, px: 1, gap: 0 }, [
-        ui.text(text, { size: 13, lineHeight: 20, weight: "semibold", color: "text-base", noWrap: true }),
-      ])
-    }
-    const tone = text.startsWith("TOTAL ") ? "accent" : TABLE_HEADER.test(text) ? "text-muted" : "text-base"
-    return ui.box({ key, w: "full", minH: 18, px: 1, gap: 0 }, [
-      ui.rich([{ text, color: tone, mono: true }], {
-        mono: true,
-        size: 12,
+  // Estimated advance widths for mono / UI text at size 12; only used to size the numeric columns.
+  const MONO_CHAR = 7.3
+  const UI_CHAR = 6.9
+
+  // Renders the structured table as real flex rows: flexible truncated label column, fixed-width
+  // right-aligned numeric columns. (ui.rich collapses runs of spaces, so padded text columns misalign.)
+  function renderTable(table) {
+    const cols = table.columns
+    const widths = cols.map((col, ci) => {
+      if (ci === 0) return 0
+      const longest = Math.max(col.title.length, ...table.rows.map((row) => (row.cells[ci] || "").length))
+      return Math.ceil(longest * (col.mono ? MONO_CHAR : UI_CHAR)) + 4
+    })
+    const cell = (text, col, ci, row, isHeader, key) => {
+      const color = isHeader ? "text-muted" : row && row.accent ? "accent" : row && row.muted ? "text-muted" : "text-base"
+      const base = {
+        key,
+        size: isHeader ? 11 : 12,
         lineHeight: 18,
         noWrap: true,
-        wrap: false,
-        selectable: false,
-      }),
-    ])
+        color,
+        mono: col.mono === true,
+        ...(row && row.accent ? { weight: "semibold" } : {}),
+      }
+      if (ci === 0) {
+        return ui.text(text, { ...base, grow: 1, shrink: true, minW: 0, truncate: true })
+      }
+      return ui.text(text, { ...base, w: widths[ci], textAlign: col.align === "right" ? "end" : "start", tabular: true })
+    }
+    const headRow = ui.row(
+      { key: "thead", w: "full", gap: 8, px: 1, py: 2, align: "center" },
+      cols.map((col, ci) => cell(col.title, col, ci, null, true, "th-" + ci)),
+    )
+    const bodyRows = table.rows.map((row, ri) =>
+      ui.row(
+        { key: "tr-" + ri, w: "full", gap: 8, px: 1, py: 2, align: "center" },
+        cols.map((col, ci) => cell(String(row.cells[ci] == null ? "" : row.cells[ci]), col, ci, row, false, "td-" + ri + "-" + ci)),
+      ),
+    )
+    return ui.col({ key: "table", w: "full", gap: 0 }, [headRow, ui.divider({ key: "thead-rule", w: "full", mx: 1, my: 2 }), ...bodyRows])
+  }
+
+  function headingNode(text) {
+    return ui.text(text, {
+      key: "heading",
+      w: "full",
+      size: 13,
+      lineHeight: 20,
+      weight: "semibold",
+      color: "text-base",
+      noWrap: true,
+      truncate: true,
+    })
+  }
+
+  function notesNodes(notes) {
+    const out = []
+    notes.forEach((note, ni) => {
+      wrapText(String(note), 82).forEach((chunk, ci) => {
+        out.push(
+          ui.text(chunk, {
+            key: "note-" + ni + "-" + ci,
+            w: "full",
+            size: 11,
+            lineHeight: 16,
+            color: "text-muted",
+            mono: true,
+            noWrap: true,
+          }),
+        )
+      })
+    })
+    return out
+  }
+
+  // Fallback for reports without a table (help text, "no usage yet"): plain wrapped lines.
+  function fallbackLines(lines) {
+    const out = []
+    lines.forEach((line, index) => {
+      if (line.trim() === "") return
+      if (line.startsWith("Session: ")) {
+        out.push(headingNode(line))
+        return
+      }
+      wrapText(line, 82).forEach((chunk, ci) => {
+        out.push(
+          ui.text(chunk, {
+            key: "line-" + index + "-" + ci,
+            w: "full",
+            size: 12,
+            lineHeight: 18,
+            color: "text-muted",
+            mono: true,
+            noWrap: true,
+          }),
+        )
+      })
+    })
+    return out
   }
 
   function renderPanel(view, props) {
@@ -228,10 +306,18 @@ module.exports = plugin.defineWindow((ctx) => {
       } else {
         const children = []
         if (state.cards.length > 0) {
-          children.push(ui.row({ w: "full", gap: 8, minW: 0 }, state.cards.map((card, index) => cardNode(card, index))))
+          children.push(ui.row({ key: "cards", w: "full", gap: 8, minW: 0 }, state.cards.map((card, index) => cardNode(card, index))))
         }
-        state.lines.forEach((line, index) => children.push(lineNode(line, "line-" + state.view + "-" + index)))
-        body = ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 3, py: 2, gap: 6 }, children)
+        if (state.table) {
+          if (state.heading) children.push(headingNode(state.heading))
+          children.push(renderTable(state.table))
+          if (state.notes.length > 0) {
+            children.push(ui.col({ key: "notes", w: "full", gap: 0, mt: 2 }, notesNodes(state.notes)))
+          }
+        } else {
+          children.push(ui.col({ key: "plain", w: "full", gap: 4 }, fallbackLines(state.lines)))
+        }
+        body = ui.col({ key: "content", w: "full", grow: 1, minH: 0, scrollY: true, px: 3, py: 2, gap: 8 }, children)
       }
 
       const footer = ui.row({ w: "full", gap: 6, pad: 3, align: "center", justify: "between" }, [

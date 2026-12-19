@@ -45,6 +45,41 @@ const UsageTrackerRpc = Rpc.define({
               additionalProperties: false,
             },
           },
+          heading: { type: "string" },
+          notes: { type: "array", items: { type: "string" } },
+          table: {
+            type: "object",
+            properties: {
+              columns: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    align: { type: "string", enum: ["left", "right"] },
+                    mono: { type: "boolean" },
+                  },
+                  required: ["title", "align", "mono"],
+                  additionalProperties: false,
+                },
+              },
+              rows: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    cells: { type: "array", items: { type: "string" } },
+                    accent: { type: "boolean" },
+                    muted: { type: "boolean" },
+                  },
+                  required: ["cells"],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ["columns", "rows"],
+            additionalProperties: false,
+          },
         },
         required: ["title", "lines"],
         additionalProperties: false,
@@ -63,7 +98,14 @@ async function reportFor(view, sessionID) {
   const [{ rows, sessions }, prices] = await Promise.all([loadUsageData(), loadGoPrices()])
   const entries = parseRows(rows, { goPrices: prices.models })
   const report = buildReport(view, { entries, sessions, sessionID, now: Date.now() })
-  return { title: report.title, lines: report.lines, ...(Array.isArray(report.cards) ? { cards: report.cards } : {}) }
+  return {
+    title: report.title,
+    lines: report.lines,
+    ...(Array.isArray(report.cards) ? { cards: report.cards } : {}),
+    ...(typeof report.heading === "string" ? { heading: report.heading } : {}),
+    ...(Array.isArray(report.notes) ? { notes: report.notes } : {}),
+    ...(report.table ? { table: report.table } : {}),
+  }
 }
 
 function hasReportText(message) {

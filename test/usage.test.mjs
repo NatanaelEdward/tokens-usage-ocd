@@ -297,6 +297,22 @@ test("summary report shows today, this week, this month, this session and all ti
     { label: "This month", value: "6K", hint: "$0.00 · 3 steps" },
     { label: "This session", value: "3K", hint: "$0.00 · 2 steps" },
   ])
+  assert.deepEqual(
+    report.table.columns.map((c) => [c.title, c.align, c.mono]),
+    [
+      ["Period", "left", true],
+      ["Total", "right", true],
+      ["Input", "right", true],
+      ["Output", "right", true],
+      ["Think", "right", true],
+      ["Cache", "right", true],
+      ["Steps", "right", true],
+      ["Cost", "right", true],
+    ],
+  )
+  assert.equal(report.table.rows.length, 5)
+  assert.deepEqual(report.table.rows[0], { cells: ["Today", "1K", "1K", "0", "0", "0", "1", "$0.00"] })
+  assert.ok(Array.isArray(report.notes) && report.notes[0].includes("cache"))
 })
 
 test("days report lists newest days first and caps at 14", () => {
@@ -317,6 +333,9 @@ test("days report lists newest days first and caps at 14", () => {
   assert.deepEqual(cellsAfterLabel(dataRows[14], "other (6 days)"), ["105", "105", "0", "0", "0", "6", "$0.00"])
   assert.ok(dataRows[15].startsWith("TOTAL "))
   assert.deepEqual(cellsAfterLabel(dataRows[15], "TOTAL"), ["210", "210", "0", "0", "0", "20", "$0.00"])
+  assert.equal(report.table.rows[14].muted, true)
+  assert.equal(report.table.rows[15].accent, true)
+  assert.equal(report.table.columns[0].title, "Day")
 })
 
 test("weeks and months reports have the right keys and order", () => {
@@ -394,6 +413,13 @@ test("session report breaks down the current session by model with a TOTAL row",
     { label: "Cost", value: "$0.50", hint: "2 models · list price" },
     { label: "Steps", value: "2", hint: "101 in · 25 out" },
   ])
+  assert.equal(report.heading, "Session: Root chat")
+  assert.deepEqual(
+    report.table.columns.map((c) => c.title),
+    ["Model", "Total", "Input", "Output", "Think", "Cache", "Steps", "Cost", "Share"],
+  )
+  assert.deepEqual(report.table.rows[0].cells, ["muse-ember-1.1", "1.13K", "100", "20", "3", "1K", "1", "$0.50", "100%"])
+  assert.equal(report.table.rows[2].accent, true)
 })
 
 test("models report breaks down all sessions by model with a TOTAL row", () => {
@@ -450,6 +476,8 @@ test("models report sorts by cost and folds the long tail into an other row", ()
   assert.ok(dataRows[11].startsWith("TOTAL "))
   assert.deepEqual(cellsAfterLabel(dataRows[11], "TOTAL"), ["7.8K", "7.8K", "0", "0", "0", "12", "$0.78", "100%"])
   assert.equal(report.cards[1].value, "$0.78")
+  assert.equal(report.table.rows[10].muted, true)
+  assert.equal(report.table.rows[11].accent, true)
 })
 
 test("models report disambiguates a model offered by both opencode and opencode-go", () => {
@@ -480,6 +508,14 @@ test("all view has totals cards", () => {
     { label: "Cost", value: "$0.25", hint: "Go + recorded" },
     { label: "Steps", value: "1", hint: "1K in · 100 out" },
   ])
+  assert.deepEqual(
+    report.table.columns.map((c) => [c.title, c.align, c.mono]),
+    [
+      ["Metric", "left", false],
+      ["Value", "right", true],
+    ],
+  )
+  assert.deepEqual(report.table.rows[0].cells, ["Steps", "1"])
 })
 
 test("sessions report lists root sessions by total, newest usage first, capped at 15", () => {
@@ -511,6 +547,10 @@ test("sessions report lists root sessions by total, newest usage first, capped a
   assert.deepEqual(cellsAfterLabel(dataRows[16], "TOTAL"), ["1.4K", "1.4K", "0", "0", "0", "22", "$0.00", "0%"])
   assert.deepEqual(report.cards.map((c) => c.label), ["Sessions", "Total tokens", "Cost"])
   assert.equal(report.cards[0].value, "21")
+  assert.equal(report.table.columns[0].title, "Session")
+  assert.equal(report.table.columns[0].mono, false) // session titles in the UI font
+  assert.equal(report.table.rows[15].muted, true)
+  assert.equal(report.table.rows[16].accent, true)
 })
 
 test("reports handle no usage without throwing", () => {
