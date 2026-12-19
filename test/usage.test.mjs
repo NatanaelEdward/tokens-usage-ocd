@@ -1,0 +1,461 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import {
+  parseRows,
+  totals,
+  emptyTotals,
+  startOfDay,
+  startOfWeek,
+  startOfMonth,
+  dayKey,
+  weekKey,
+  monthKey,
+  sessionTotals,
+  buildViews,
+  buildReport,
+  formatReportText,
+  formatCount,
+  formatCost,
+  viewForArgs,
+  HELP_TEXT,
+  wrapReportMessage,
+  containsReport,
+  stripReports,
+  REPORT_METADATA_KEY,
+  withoutReportMessages,
+  modelTotals,
+  modelLabel,
+} from "../usage.js"
+
+// Local-time helper so tests do not depend on the machine timezone.
+const local = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min, 0, 0).getTime()
+
+function row(sessionID, at, tokens, extra = {}) {
+  return {
+    session_id: sessionID,
+    time_created: at,
+    data: JSON.stringify({ tokens, cost: extra.cost ?? 0, ...(extra.top ? { time: { created: at } } : {}) }),
+  }
+}
+
+function cellsAfterLabel(line, label) {
+  return line.slice(label.length).trim().split(/\s+/)
+}
+
+// Rows of the table whose header starts with headerPrefix, up to the first blank line.
+function tableRows(lines, headerPrefix) {
+  const at = lines.findIndex((l) => l.startsWith(headerPrefix))
+  if (at < 0) return []
+  const out = []
+  for (let i = at + 1; i < lines.length && lines[i].trim() !== ""; i++) out.push(lines[i])
+  return out
+}
+
+test("totals sums the five token buckets, requests and cost", () => {
+  const t = totals([
+    { input: 100, output: 20, reasoning: 5, cacheRead: 1000, cacheWrite: 0, cost: 0.5 },
+    { input: 1, output: 2, reasoning: 3, cacheRead: 4, cacheWrite: 5, cost: 0.25 },
+  ])
+  assert.deepEqual(t, {
+    requests: 2,
+    input: 101,
+    output: 22,
+    reasoning: 8,
+    cacheRead: 1004,
+    cacheWrite: 5,
+    total: 1140,
+    cost: 0.75,
+  })
+})
+
+test("emptyTotals is all zeros", () => {
+  assert.deepEqual(emptyTotals(), {
+    requests: 0,
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: 0,
+    cost: 0,
+  })
+})
+
+test("parseRows keeps only assistant rows that carry token numbers", () => {
+  const at = local(2026, 12, 20)
+  const entries = parseRows([
+    row("s1", at, { input: 10, output: 2, cache: { read: 100 } }, { cost: 0.01 }),
+    // tokens as an object in `data` (not a JSON string)
+    { session_id: "s1", time_created: at + 1000, data: { tokens: { input: 1, output: 0, reasoning: 4, cache: { read: 0, write: 7 } }, cost: 0 } },
+    // no tokens at all: aborted / non-usage message
+    { session_id: "s1", time_created: at + 2000, data: JSON.stringify({ model: { id: "x" } }) },
+    // tokens with only strings / nulls: not real usage
+    { session_id: "s1", time_created: at + 3000, data: JSON.stringify({ tokens: { input: "5", output: null } }) },
+    // broken JSON
+    { session_id: "s1", time_created: at + 4000, data: "{not json" },
+    // missing time
+    { session_id: "s1", data: JSON.stringify({ tokens: { input: 1 } }) },
+  ])
+  assert.equal(entries.length, 2)
+  assert.deepEqual(entries[0], {
+    sessionID: "s1",
+    at,
+    providerID: "",
+    modelID: "",
+    input: 10,
+    output: 2,
+    reasoning: 0,
+    cacheRead: 100,
+    cacheWrite: 0,
+    cost: 0.01,
+  })
+  assert.deepEqual(entries[1], {
+    sessionID: "s1",
+    at: at + 1000,
+    providerID: "",
+    modelID: "",
+    input: 1,
+    output: 0,
+    reasoning: 4,
+    cacheRead: 0,
+    cacheWrite: 7,
+    cost: 0,
+  })
+})
+
+test("local calendar boundaries: day, Monday-start week, month", () => {
+  // 2026-12-20 is a Sunday; its week starts Monday 2026-12-14.
+  const sunday = local(2026, 12, 20, 15, 30)
+  assert.equal(startOfDay(sunday), local(2026, 12, 20, 0, 0))
+  assert.equal(startOfWeek(sunday), local(2026, 12, 14, 0, 0))
+  assert.equal(startOfMonth(sunday), local(2026, 12, 1, 0, 0))
+  assert.equal(dayKey(sunday), "2026-12-20")
+  assert.equal(weekKey(sunday), "2026-12-14")
+  assert.equal(monthKey(sunday), "2026-12")
+
+  // A Monday starts its own week; January 1 2027 belongs to the week of 2026-12-28.
+  const monday = local(2026, 12, 14, 0, 0)
+  assert.equal(startOfWeek(monday), monday)
+  const newYear = local(2027, 1, 1)
+  assert.equal(startOfWeek(newYear), local(2026, 12, 28, 0, 0))
+  assert.equal(weekKey(newYear), "2026-12-28")
+  assert.equal(monthKey(newYear), "2027-01")
+})
+
+test("formatCount and formatCost produce compact table cells", () => {
+  assert.equal(formatCount(0), "0")
+  assert.equal(formatCount(999), "999")
+  assert.equal(formatCount(1000), "1K")
+  assert.equal(formatCount(1250), "1.25K")
+  assert.equal(formatCount(35800), "35.8K")
+  assert.equal(formatCount(12400000), "12.4M")
+  assert.equal(formatCount(308832390), "309M")
+  assert.equal(formatCount(1688037388), "1.69B")
+  assert.equal(formatCount(-1250), "-1.25K")
+  assert.equal(formatCost(0), "$0.00")
+  assert.equal(formatCost(0.075), "$0.08")
+  assert.equal(formatCost(16.4508), "$16.45")
+})
+
+test("session rollup follows parent links without double counting", () => {
+  const now = local(2026, 12, 20)
+  const sessions = [
+    { id: "root", title: "Root chat", parent_id: null },
+    { id: "child", title: "Child agent", parent_id: "root" },
+    { id: "grand", title: "Grand child", parent_id: "child" },
+    { id: "other", title: "Other chat", parent_id: null },
+  ]
+  const entries = parseRows([
+    row("root", now, { input: 100 }),
+    row("child", now, { input: 50 }),
+    row("grand", now, { input: 25 }),
+    row("other", now, { input: 10 }),
+  ])
+  assert.equal(sessionTotals(entries, sessions, "root").total, 175)
+  assert.equal(sessionTotals(entries, sessions, "child").total, 75)
+  assert.equal(sessionTotals(entries, sessions, "missing").total, 0)
+
+  const views = buildViews(entries, sessions, "root", now)
+  assert.deepEqual(
+    views.sessions.map((s) => [s.sessionID, s.title, s.totals.total]),
+    [
+      ["root", "Root chat", 175],
+      ["other", "Other chat", 10],
+    ],
+  )
+  // The session window includes the subagent sessions too.
+  assert.equal(views.session.total, 175)
+})
+
+test("buildViews buckets days, weeks and months in local time", () => {
+  const now = local(2026, 12, 20, 18)
+  const entries = parseRows([
+    row("s1", local(2026, 12, 20, 9), { input: 1 }),
+    row("s1", local(2026, 12, 20, 23), { input: 2 }),
+    row("s1", local(2026, 12, 14, 0), { input: 4 }),
+    row("s1", local(2026, 12, 13, 23, 59), { input: 8 }),
+    row("s1", local(2026, 11, 30, 12), { input: 16 }),
+  ])
+  const views = buildViews(entries, [], "s1", now)
+  assert.equal(views.today.total, 3)
+  assert.equal(views.week.total, 7) // Dec 14..20
+  assert.equal(views.month.total, 15) // Dec 1..20
+  assert.equal(views.all.total, 31)
+  assert.deepEqual(
+    views.days.map((d) => [d.key, d.totals.total]),
+    [
+      ["2026-12-20", 3],
+      ["2026-12-14", 4],
+      ["2026-12-13", 8],
+      ["2026-11-30", 16],
+    ],
+  )
+  assert.deepEqual(
+    views.weeks.map((w) => [w.key, w.totals.total]),
+    [
+      ["2026-12-14", 7],
+      ["2026-12-07", 8],
+      ["2026-11-30", 16],
+    ],
+  )
+  assert.deepEqual(
+    views.months.map((m) => [m.key, m.totals.total]),
+    [
+      ["2026-12", 15],
+      ["2026-11", 16],
+    ],
+  )
+})
+
+test("summary report shows today, this week, this month, this session and all time", () => {
+  const now = local(2026, 12, 20, 18)
+  const sessions = [{ id: "root", title: "Root", parent_id: null }]
+  const entries = parseRows([
+    row("root", local(2026, 12, 20, 9), { input: 1000 }),
+    row("root", local(2026, 12, 15, 9), { input: 2000 }),
+    row("other", local(2026, 12, 2, 9), { input: 3000 }),
+    row("other", local(2026, 11, 1, 9), { input: 4000 }),
+  ])
+  const report = buildReport("summary", { entries, sessions, sessionID: "root", now })
+  assert.equal(report.title, "Token usage (all requests)")
+  const header = report.lines.find((l) => l.startsWith("Period"))
+  assert.ok(header && header.includes("Total") && header.endsWith("Cost"))
+
+  const rowFor = (label) => report.lines.find((l) => l.startsWith(label + " "))
+  assert.deepEqual(cellsAfterLabel(rowFor("Today"), "Today"), ["1K", "1K", "0", "0", "0", "1", "$0.00"])
+  assert.equal(cellsAfterLabel(rowFor("This week"), "This week")[0], "3K")
+  assert.equal(cellsAfterLabel(rowFor("This month"), "This month")[0], "6K")
+  assert.equal(cellsAfterLabel(rowFor("This session"), "This session")[0], "3K")
+  assert.equal(cellsAfterLabel(rowFor("All time"), "All time")[0], "10K")
+  assert.ok(report.lines.some((l) => l.includes("cache")))
+})
+
+test("days report lists newest days first and caps at 14", () => {
+  const now = local(2026, 12, 20, 18)
+  const rows = []
+  for (let i = 0; i < 20; i++) {
+    const day = new Date(now)
+    day.setDate(day.getDate() - i)
+    rows.push({ session_id: "s", time_created: day.getTime(), data: JSON.stringify({ tokens: { input: i + 1 } }) })
+  }
+  const report = buildReport("days", { entries: parseRows(rows), sessions: [], sessionID: "s", now })
+  const dataRows = tableRows(report.lines, "Day ")
+  assert.equal(dataRows.length, 14)
+  assert.equal(dataRows[0].split(/\s+/)[0], "2026-12-20")
+  assert.equal(dataRows[13].split(/\s+/)[0], "2026-12-07")
+})
+
+test("weeks and months reports have the right keys and order", () => {
+  const now = local(2026, 12, 20, 18)
+  const entries = parseRows([
+    row("s", local(2026, 12, 20, 9), { input: 1 }),
+    row("s", local(2026, 12, 14, 9), { input: 2 }),
+    row("s", local(2026, 11, 30, 9), { input: 4 }),
+  ])
+  const weeks = buildReport("weeks", { entries, sessions: [], sessionID: "s", now })
+  const weekRows = tableRows(weeks.lines, "Week ").map((l) => l.split(/\s+/)[0])
+  assert.deepEqual(weekRows, ["2026-12-14", "2026-11-30"])
+
+  const months = buildReport("months", { entries, sessions: [], sessionID: "s", now })
+  const monthRows = tableRows(months.lines, "Month").map((l) => l.split(/\s+/)[0])
+  assert.deepEqual(monthRows, ["2026-12", "2026-11"])
+})
+
+test("modelTotals groups by provider and model, sorted by total", () => {
+  const at = local(2026, 12, 20, 12)
+  const mk = (sessionID, model, input) => ({
+    session_id: sessionID,
+    time_created: at,
+    data: JSON.stringify({ ...(model ? { model } : {}), tokens: { input } }),
+  })
+  const entries = parseRows([
+    mk("s1", { providerID: "opencode-go", id: "deepseek-v4.1-flash" }, 100),
+    mk("s1", { providerID: "opencode-go", id: "deepseek-v4.1-flash" }, 50),
+    mk("s2", { providerID: "opencode-go", id: "muse-ember-1.1" }, 200),
+    mk("s1", { providerID: "9router", id: "FUCKING-FREE" }, 10),
+    mk("s3", null, 5),
+  ])
+  const rows = modelTotals(entries)
+  assert.deepEqual(
+    rows.map((r) => [modelLabel(r.providerID, r.modelID), r.totals.total, r.totals.requests]),
+    [
+      ["muse-ember-1.1", 200, 1],
+      ["deepseek-v4.1-flash", 150, 2],
+      ["9router/FUCKING-FREE", 10, 1],
+      ["(unknown)", 5, 1],
+    ],
+  )
+})
+
+test("session report breaks down the current session by model with a TOTAL row", () => {
+  const now = local(2026, 12, 20, 18)
+  const sessions = [
+    { id: "root", title: "Root chat", parent_id: null },
+    { id: "child", title: "Child agent", parent_id: "root" },
+  ]
+  const mk = (sessionID, model, tokens, cost = 0) => ({
+    session_id: sessionID,
+    time_created: now,
+    data: JSON.stringify({ model, tokens, cost }),
+  })
+  const entries = parseRows([
+    mk("root", { providerID: "opencode-go", id: "muse-ember-1.1" }, { input: 100, output: 20, reasoning: 3, cache: { read: 1000, write: 4 } }, 0.5),
+    mk("child", { providerID: "opencode-go", id: "deepseek-v4.1-flash" }, { input: 1, output: 2, cache: { read: 3 } }),
+  ])
+  const report = buildReport("session", { entries, sessions, sessionID: "root", now })
+  assert.ok(report.title.includes("this session"))
+  assert.ok(report.lines.some((l) => l.startsWith("Session: Root chat")))
+  const header = report.lines.find((l) => l.startsWith("Model "))
+  assert.ok(header && header.endsWith("Cost"))
+  const rows = tableRows(report.lines, "Model ")
+  assert.equal(rows.length, 3)
+  assert.ok(rows[0].startsWith("muse-ember-1.1"))
+  assert.deepEqual(cellsAfterLabel(rows[0], "muse-ember-1.1"), ["1.13K", "100", "20", "3", "1K", "1", "$0.50"])
+  assert.ok(rows[1].startsWith("deepseek-v4.1-flash"))
+  assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["6", "1", "2", "0", "3", "1", "$0.00"])
+  assert.ok(rows[2].startsWith("TOTAL "))
+  assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["1.13K", "101", "22", "3", "1.01K", "2", "$0.50"])
+})
+
+test("models report breaks down all sessions by model with a TOTAL row", () => {
+  const now = local(2026, 12, 20, 18)
+  const mk = (sessionID, model, input) => ({
+    session_id: sessionID,
+    time_created: now,
+    data: JSON.stringify({ model, tokens: { input } }),
+  })
+  const entries = parseRows([
+    mk("s1", { providerID: "opencode-go", id: "deepseek-v4.1-flash" }, 1000),
+    mk("s1", { providerID: "opencode-go", id: "muse-ember-1.1" }, 2000),
+    mk("s2", { providerID: "opencode-go", id: "deepseek-v4.1-flash" }, 500),
+  ])
+  const report = buildReport("models", { entries, sessions: [], sessionID: "s1", now })
+  assert.equal(report.title, "Token usage by model (all sessions)")
+  const rows = tableRows(report.lines, "Model ")
+  assert.equal(rows.length, 3)
+  assert.ok(rows[0].startsWith("muse-ember-1.1"))
+  assert.deepEqual(cellsAfterLabel(rows[0], "muse-ember-1.1"), ["2K", "2K", "0", "0", "0", "1", "$0.00"])
+  assert.ok(rows[1].startsWith("deepseek-v4.1-flash"))
+  assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["1.5K", "1.5K", "0", "0", "0", "2", "$0.00"])
+  assert.ok(rows[2].startsWith("TOTAL "))
+  assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["3.5K", "3.5K", "0", "0", "0", "3", "$0.00"])
+})
+
+test("sessions report lists root sessions by total, newest usage first, capped at 15", () => {
+  const now = local(2026, 12, 20, 18)
+  const sessions = [
+    { id: "root", title: "Root chat", parent_id: null },
+    { id: "kid", title: "Kid agent", parent_id: "s0" },
+  ]
+  const rows = [row("root", now, { input: 5 }), row("kid", now, { input: 1000 })]
+  for (let i = 0; i < 20; i++) {
+    sessions.push({ id: `s${i}`, title: `Chat ${i}`, parent_id: null })
+    rows.push(row(`s${i}`, now - i * 1000, { input: 10 + i }))
+  }
+  const report = buildReport("sessions", { entries: parseRows(rows), sessions, sessionID: "root", now })
+  const dataRows = tableRows(report.lines, "Session ")
+  assert.equal(dataRows.length, 15)
+  // Chat 0 is a root that spent 10 + its child's 1000; its kid is not a separate row.
+  assert.ok(dataRows[0].includes("Chat 0"))
+  assert.equal(cellsAfterLabel(dataRows[0], "Chat 0 ")[0], "1.01K")
+  assert.ok(!dataRows.some((l) => l.includes("Kid agent")))
+  // Chat 19 (29 input) is second, and the small Root chat fell outside the top 15.
+  assert.ok(dataRows.some((l) => l.includes("Chat 19")))
+  assert.ok(!dataRows.some((l) => l.includes("Root chat")))
+})
+
+test("reports handle no usage without throwing", () => {
+  const now = local(2026, 12, 20, 18)
+  for (const view of ["summary", "days", "weeks", "months", "session", "sessions", "models", "all"]) {
+    const report = buildReport(view, { entries: [], sessions: [], sessionID: "none", now })
+    assert.ok(report.title.length > 0)
+    assert.ok(Array.isArray(report.lines) && report.lines.length > 0)
+  }
+})
+
+test("formatReportText puts the title on top with a blank line", () => {
+  assert.equal(formatReportText({ title: "T", lines: ["a", "b"] }), "T\n\na\nb")
+})
+
+test("viewForArgs maps command arguments to report views", () => {
+  assert.equal(viewForArgs(""), "summary")
+  assert.equal(viewForArgs("   "), "summary")
+  assert.equal(viewForArgs("summary"), "summary")
+  assert.equal(viewForArgs("DAY"), "days")
+  assert.equal(viewForArgs("days"), "days")
+  assert.equal(viewForArgs("week"), "weeks")
+  assert.equal(viewForArgs("weeks extra"), "weeks")
+  assert.equal(viewForArgs("month"), "months")
+  assert.equal(viewForArgs("session"), "session")
+  assert.equal(viewForArgs("sessions"), "sessions")
+  assert.equal(viewForArgs("model"), "models")
+  assert.equal(viewForArgs("models"), "models")
+  assert.equal(viewForArgs("all"), "all")
+  assert.equal(viewForArgs("bogus"), "help")
+  assert.equal(viewForArgs("help"), "help")
+})
+
+test("HELP_TEXT lists the supported arguments", () => {
+  for (const word of ["/tokens", "day", "week", "month", "session", "sessions", "models", "all"]) {
+    assert.ok(HELP_TEXT.includes(word), `help mentions ${word}`)
+  }
+})
+
+test("report messages are wrapped in start/end markers and fenced", () => {
+  const wrapped = wrapReportMessage("T\n\nlines")
+  assert.ok(wrapped.startsWith("[usage-tracker report]\n```\n"))
+  assert.ok(wrapped.endsWith("\n```\n[end usage-tracker report]"))
+  assert.ok(wrapped.includes("T\n\nlines"))
+  assert.equal(containsReport(wrapped), true)
+  assert.equal(containsReport("normal chat text"), false)
+  assert.equal(REPORT_METADATA_KEY, "usageTracker")
+})
+
+test("stripReports removes whole report blocks and leaves other text intact", () => {
+  const wrapped = wrapReportMessage("Token usage\n\nperiod | total")
+  assert.equal(stripReports(`before\n${wrapped}\nafter`), "before\n\nafter")
+  assert.equal(stripReports(wrapped), "")
+  assert.equal(stripReports("no report here"), "no report here")
+  // An opening marker without its closing marker is not swallowed.
+  const half = "text [usage-tracker report] without end"
+  assert.equal(stripReports(half), half)
+  // Two reports in one message are both cut.
+  assert.equal(stripReports(`${wrapped}\nkeep\n${wrapped}`), "keep")
+})
+
+test("withoutReportMessages drops marked reports and strips report text from copies", () => {
+  const wrapped = wrapReportMessage("Token usage")
+  const messages = [
+    { role: "user", metadata: { [REPORT_METADATA_KEY]: { at: 1 } }, content: [{ type: "text", text: wrapped }] },
+    { role: "user", content: [{ type: "text", text: `question\n${wrapped}\nmore` }] },
+    { role: "assistant", content: [{ type: "text", text: "plain assistant" }] },
+    { role: "user", metadata: { other: 1 }, content: [{ type: "text", text: "plain user" }] },
+  ]
+  const out = withoutReportMessages(messages)
+  assert.equal(out.length, 3)
+  assert.equal(out[0].content[0].text, "question\n\nmore")
+  assert.equal(out[1].role, "assistant")
+  assert.equal(out[2].content[0].text, "plain user")
+  // Input messages are not mutated.
+  assert.ok(messages[1].content[0].text.startsWith("question\n[usage-tracker report]"))
+})

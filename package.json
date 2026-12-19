@@ -1,0 +1,25 @@
+{
+  "name": "tokens-usage-ocd",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode plugin: real token usage and OpenCode Go cost per session, day, week and month, with a Desktop panel and /tokens commands.",
+  "license": "MIT",
+  "exports": {
+    ".": "./server.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "server.js",
+    "usage.js",
+    "db.js",
+    "pricing.js",
+    "go-prices.json",
+    "gui",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}
