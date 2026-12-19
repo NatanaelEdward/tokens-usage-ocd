@@ -2,7 +2,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-lightweight-by-design)
-[![tests](https://img.shields.io/badge/tests-38%20passing-brightgreen.svg)](#development)
+[![tests](https://img.shields.io/badge/tests-40%20passing-brightgreen.svg)](#development)
 [![OpenCode](https://img.shields.io/badge/OpenCode-2.6.x-7aa2f7.svg)](#install)
 
 **A lightweight [OpenCode](https://opencode.ai) plugin that shows what you actually spend — real token usage and accurate OpenCode Go cost, per session, day, week and month.**
@@ -19,7 +19,7 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 
 - **0 dependencies** — no npm packages; plain JavaScript.
 - **~44 KB total** — ~37 KB of code plus a 7 KB bundled price snapshot.
-- **Read-only** — one SQLite query against `opencode.db` per report; nothing in OpenCode is modified, no background service, no HTTP port.
+- **Read-only** — one SQLite query against `opencode.db` per report; nothing in OpenCode is modified, no background service, no HTTP port. SQLite extracts only the fields needed (model, tokens, cost, timestamp) in one pass, and the result is cached in memory until the database files change (~30 ms repeat views on a 16k-step DB).
 - **No polling** — the panel fetches only when you open it, switch tabs, press **Refresh**, or a turn finishes.
 - **0 tokens to view** — `/tokens` reports never start a model turn and are stripped from every future model request.
 - **1 public request a day** — `GET https://opencode.ai/inference/go/v1/models` to refresh prices (no key, no user data); falls back to cache and then the bundled snapshot when offline.
@@ -129,7 +129,7 @@ OpenCode records `cost: 0` locally for Go models, which is why local tooling usu
 
 ## Privacy and safety
 
-- Reads `opencode.db` **read-only** (via `bun:sqlite`; `node:sqlite` in Node tests). Queries only session id, timestamps, role/type, model ids, token counts, cost and error type. Message text is never read for reports.
+- Reads `opencode.db` **read-only** (via `bun:sqlite`; `node:sqlite` in Node tests). SQLite extracts only session id, timestamp, model ids, token counts and cost — message content never leaves the database for reports.
 - Session hooks read message parts only to drop this plugin's own report messages and to skip title generation for report-only chats.
 - The only outbound request is `GET https://opencode.ai/inference/go/v1/models` (public price list, no credentials).
 - The GUI part declares only `server-rpc` and calls only this plugin's own RPC (`usage-tracker.report`); it has no network, filesystem, or shell access.
@@ -153,7 +153,7 @@ test/            node:test suites (usage, db, pricing)
 ## Development
 
 ```powershell
-npm test        # node --test (38 tests)
+npm test        # node --test (40 tests)
 ```
 
 Tests use fixture databases built with `node:sqlite` and run on Node 22.6+. The server plugin itself runs inside OpenCode's Bun runtime and uses `bun:sqlite` when available.

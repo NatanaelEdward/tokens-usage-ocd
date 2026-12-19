@@ -123,8 +123,47 @@ export function goPriceFor(model, usage, at) {
   return (amount * factor) / 1e6
 }
 
+function rawFromData(data) {
+  let parsed = data
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      return undefined
+    }
+  }
+  const tokens = parsed?.tokens
+  if (!tokens || typeof tokens !== "object") return undefined
+  const cache = tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {}
+  return {
+    input: num(tokens.input),
+    output: num(tokens.output),
+    reasoning: num(tokens.reasoning),
+    cacheRead: num(cache.read),
+    cacheWrite: num(cache.write),
+    recordedCost: num(parsed.cost),
+    providerID: typeof parsed?.model?.providerID === "string" ? parsed.model.providerID : "",
+    modelID: typeof parsed?.model?.id === "string" ? parsed.model.id : "",
+  }
+}
+
+// Projected columns from db.js (only the fields reports need; message content is never fetched).
+function rawFromProjection(row) {
+  return {
+    input: num(row.tokens_input),
+    output: num(row.tokens_output),
+    reasoning: num(row.tokens_reasoning),
+    cacheRead: num(row.tokens_cache_read),
+    cacheWrite: num(row.tokens_cache_write),
+    recordedCost: num(row.cost),
+    providerID: typeof row.provider_id === "string" ? row.provider_id : "",
+    modelID: typeof row.model_id === "string" ? row.model_id : "",
+  }
+}
+
 /**
- * Turns session_message rows into usage entries; rows without numeric tokens are skipped.
+ * Turns usage rows into usage entries; rows without numeric tokens are skipped.
+ * Accepts raw session_message rows (`data` JSON) or projected rows from db.js.
  * With `options.goPrices` (the Go model catalog entries), opencode-go rows are priced from
  * the Go list rates; every other row keeps OpenCode's recorded cost.
  */
@@ -136,22 +175,10 @@ export function parseRows(rows, options = {}) {
   for (const row of rows ?? []) {
     const at = row?.time_created
     if (typeof at !== "number" || !Number.isFinite(at)) continue
-    let data = row.data
-    if (typeof data === "string") {
-      try {
-        data = JSON.parse(data)
-      } catch {
-        continue
-      }
-    }
-    const tokens = data?.tokens
-    if (!tokens || typeof tokens !== "object") continue
-    const cache = tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {}
-    const input = num(tokens.input)
-    const output = num(tokens.output)
-    const reasoning = num(tokens.reasoning)
-    const cacheRead = num(cache.read)
-    const cacheWrite = num(cache.write)
+    const raw =
+      row && typeof row === "object" ? ("data" in row ? rawFromData(row.data) : rawFromProjection(row)) : undefined
+    if (!raw) continue
+    const { input, output, reasoning, cacheRead, cacheWrite, recordedCost, providerID, modelID } = raw
     if ([input, output, reasoning, cacheRead, cacheWrite].every((v) => v === undefined)) continue
     const usage = {
       input: input ?? 0,
@@ -160,18 +187,16 @@ export function parseRows(rows, options = {}) {
       cacheRead: cacheRead ?? 0,
       cacheWrite: cacheWrite ?? 0,
     }
-    let cost = num(data.cost) ?? 0
-    const providerID = data?.model?.providerID
-    const modelID = data?.model?.id
-    if (goPrices && providerID === "opencode-go" && typeof modelID === "string") {
+    let cost = recordedCost ?? 0
+    if (goPrices && providerID === "opencode-go" && modelID) {
       const goModel = goPrices.get(modelID)
       if (goModel) cost = goPriceFor(goModel, usage, at)
     }
     entries.push({
       sessionID: typeof row.session_id === "string" ? row.session_id : "",
       at,
-      providerID: typeof providerID === "string" ? providerID : "",
-      modelID: typeof modelID === "string" ? modelID : "",
+      providerID,
+      modelID,
       ...usage,
       cost,
     })

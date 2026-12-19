@@ -120,13 +120,42 @@ module.exports = plugin.defineWindow((ctx) => {
     )
   }
 
+  function wrapText(text, max) {
+    const lines = []
+    let current = ""
+    for (const word of text.split(/\s+/)) {
+      if (!word) continue
+      if (current === "") current = word
+      else if (current.length + 1 + word.length <= max) current += " " + word
+      else {
+        lines.push(current)
+        current = word
+      }
+    }
+    if (current !== "") lines.push(current)
+    return lines
+  }
+
   function lineNode(text, key) {
     if (text.trim() === "") return ui.box({ key, h: 8 })
     if (text.length > 84) {
-      // Footnote lines: wrap instead of clipping at the panel edge.
-      return ui.box({ key, w: "full", px: 1, py: 1, gap: 0 }, [
-        ui.text(text, { size: 11, lineHeight: 16, color: "text-muted", w: "full" }),
-      ])
+      // Host text nodes do not wrap inside this panel, and one long line stretches the whole column
+      // (cards row included) past the panel edge. Wrap in code into fixed-width muted lines instead.
+      return ui.col(
+        { key, w: "full", px: 1, py: 1, gap: 0 },
+        wrapText(text, 82).map((chunk, index) =>
+          ui.box({ key: key + "-" + index, w: "full", minH: 16, gap: 0 }, [
+            ui.rich([{ text: chunk, color: "text-muted" }], {
+              mono: true,
+              size: 11,
+              lineHeight: 16,
+              noWrap: true,
+              wrap: false,
+              selectable: false,
+            }),
+          ]),
+        ),
+      )
     }
     if (text.startsWith("Session: ")) {
       return ui.box({ key, w: "full", minH: 22, px: 1, gap: 0 }, [

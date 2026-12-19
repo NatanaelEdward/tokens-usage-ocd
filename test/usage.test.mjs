@@ -123,6 +123,49 @@ test("parseRows keeps only assistant rows that carry token numbers", () => {
   })
 })
 
+test("parseRows accepts projected db rows (no message content)", () => {
+  const at = local(2026, 12, 20, 12)
+  const entries = parseRows([
+    {
+      session_id: "s1",
+      time_created: at,
+      provider_id: "opencode-go",
+      model_id: "deepseek-v4.1-flash",
+      tokens_input: 10,
+      tokens_output: 2,
+      tokens_reasoning: 1,
+      tokens_cache_read: 100,
+      tokens_cache_write: 3,
+      cost: 0.25,
+    },
+    {
+      session_id: "s1",
+      time_created: at,
+      provider_id: null,
+      model_id: null,
+      tokens_input: null,
+      tokens_output: null,
+      tokens_reasoning: null,
+      tokens_cache_read: null,
+      tokens_cache_write: null,
+      cost: null,
+    },
+  ])
+  assert.equal(entries.length, 1)
+  assert.deepEqual(entries[0], {
+    sessionID: "s1",
+    at,
+    providerID: "opencode-go",
+    modelID: "deepseek-v4.1-flash",
+    input: 10,
+    output: 2,
+    reasoning: 1,
+    cacheRead: 100,
+    cacheWrite: 3,
+    cost: 0.25,
+  })
+})
+
 test("local calendar boundaries: day, Monday-start week, month", () => {
   // 2026-12-20 is a Sunday; its week starts Monday 2026-12-14.
   const sunday = local(2026, 12, 20, 15, 30)
