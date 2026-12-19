@@ -417,7 +417,32 @@ function metricRows(t) {
   ]
 }
 
-/** Builds a report for one view: summary | days | weeks | months | session | sessions | all. */
+function reqWord(n) {
+  return `${n} ${n === 1 ? "req" : "reqs"}`
+}
+
+function modelWord(n) {
+  return `${n} model${n === 1 ? "" : "s"}`
+}
+
+function cardsForTotals(t, costHint) {
+  return [
+    { label: "Total tokens", value: formatCount(t.total), hint: `${formatCount(t.cacheRead + t.cacheWrite)} cached` },
+    { label: "Cost", value: formatCost(t.cost), hint: costHint },
+    { label: "Requests", value: String(t.requests), hint: `${formatCount(t.input)} in · ${formatCount(t.output + t.reasoning)} out` },
+  ]
+}
+
+function summaryCards(views) {
+  return [
+    ["Today", views.today],
+    ["This week", views.week],
+    ["This month", views.month],
+    ["This session", views.session],
+  ].map(([label, t]) => ({ label, value: formatCount(t.total), hint: `${formatCost(t.cost)} · ${reqWord(t.requests)}` }))
+}
+
+/** Builds a report for one view: summary | days | weeks | months | session | sessions | models | all. */
 export function buildReport(view, ctx = {}) {
   const entries = ctx.entries ?? []
   const sessions = ctx.sessions ?? []
@@ -443,19 +468,29 @@ export function buildReport(view, ctx = {}) {
     const name = s && typeof s.title === "string" && s.title.trim() ? s.title.trim() : sessionID || "(no session)"
     if (t.requests === 0) return { title, lines: [`Session: ${name}`, "", "No token usage recorded yet."] }
     const ids = subtreeIds(sessions, sessionID)
-    const rows = modelTotals((entries ?? []).filter((e) => ids.has(e.sessionID))).map((r) => [
+    const models = modelTotals((entries ?? []).filter((e) => ids.has(e.sessionID)))
+    const rows = models.map((r) => [
       truncate(modelLabel(r.providerID, r.modelID), MAX_MODEL),
       ...numericCells(r.totals),
     ])
     rows.push(["TOTAL", ...numericCells(t)])
-    return { title, lines: [`Session: ${name}`, "", ...renderTable(PERIOD_COLUMNS("Model"), rows), "", NOTE] }
+    return {
+      title,
+      lines: [`Session: ${name}`, "", ...renderTable(PERIOD_COLUMNS("Model"), rows), "", NOTE],
+      cards: cardsForTotals(t, modelWord(models.length)),
+    }
   }
 
   if (view === "sessions") {
     const title = "Token usage by session (+ subagents)"
     if (views.sessions.length === 0) return { title, lines: ["No token usage recorded yet."] }
     const rows = views.sessions.slice(0, MAX_SESSIONS).map((s) => [truncate(s.title, MAX_TITLE), ...numericCells(s.totals)])
-    return { title, lines: [...renderTable(PERIOD_COLUMNS("Session"), rows), "", NOTE] }
+    const cards = [
+      { label: "Sessions", value: String(views.sessions.length), hint: "root sessions" },
+      { label: "Total tokens", value: formatCount(views.all.total), hint: `${formatCount(views.all.cacheRead + views.all.cacheWrite)} cached` },
+      { label: "Cost", value: formatCost(views.all.cost), hint: reqWord(views.all.requests) },
+    ]
+    return { title, lines: [...renderTable(PERIOD_COLUMNS("Session"), rows), "", NOTE], cards }
   }
 
   if (view === "models") {
@@ -464,11 +499,19 @@ export function buildReport(view, ctx = {}) {
     if (rows.length === 0) return { title, lines: ["No token usage recorded yet."] }
     const tableRows = rows.map((r) => [truncate(modelLabel(r.providerID, r.modelID), MAX_MODEL), ...numericCells(r.totals)])
     tableRows.push(["TOTAL", ...numericCells(views.all)])
-    return { title, lines: [...renderTable(PERIOD_COLUMNS("Model"), tableRows), "", NOTE] }
+    return {
+      title,
+      lines: [...renderTable(PERIOD_COLUMNS("Model"), tableRows), "", NOTE],
+      cards: cardsForTotals(views.all, modelWord(rows.length)),
+    }
   }
 
   if (view === "all") {
-    return { title: "Token usage (all time)", lines: [...renderTable(METRIC_COLUMNS, metricRows(views.all)), "", NOTE] }
+    return {
+      title: "Token usage (all time)",
+      lines: [...renderTable(METRIC_COLUMNS, metricRows(views.all)), "", NOTE],
+      cards: cardsForTotals(views.all, "Go priced + recorded"),
+    }
   }
 
   // summary (default)
@@ -479,7 +522,11 @@ export function buildReport(view, ctx = {}) {
     ["This session", ...numericCells(views.session)],
     ["All time", ...numericCells(views.all)],
   ]
-  return { title: "Token usage (all requests)", lines: [...renderTable(PERIOD_COLUMNS("Period"), rows), "", NOTE] }
+  return {
+    title: "Token usage (all requests)",
+    lines: [...renderTable(PERIOD_COLUMNS("Period"), rows), "", NOTE],
+    cards: summaryCards(views),
+  }
 }
 
 export function formatReportText(report) {

@@ -32,6 +32,19 @@ const UsageTrackerRpc = Rpc.define({
         properties: {
           title: { type: "string" },
           lines: { type: "array", items: { type: "string" } },
+          cards: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string" },
+                value: { type: "string" },
+                hint: { type: "string" },
+              },
+              required: ["label", "value"],
+              additionalProperties: false,
+            },
+          },
         },
         required: ["title", "lines"],
         additionalProperties: false,
@@ -50,7 +63,7 @@ async function reportFor(view, sessionID) {
   const [{ rows, sessions }, prices] = await Promise.all([loadUsageData(), loadGoPrices()])
   const entries = parseRows(rows, { goPrices: prices.models })
   const report = buildReport(view, { entries, sessions, sessionID, now: Date.now() })
-  return { title: report.title, lines: report.lines }
+  return { title: report.title, lines: report.lines, ...(Array.isArray(report.cards) ? { cards: report.cards } : {}) }
 }
 
 function hasReportText(message) {

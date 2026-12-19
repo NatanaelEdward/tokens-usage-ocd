@@ -44,6 +44,7 @@ module.exports = plugin.defineWindow((ctx) => {
         view: "summary",
         title: "Token usage",
         lines: [],
+        cards: [],
         loading: false,
         queued: false,
         loadedKey: "",
@@ -65,6 +66,11 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!output || !Array.isArray(output.lines)) throw new Error("Bad report from server")
         state.title = typeof output.title === "string" ? output.title : "Token usage"
         state.lines = output.lines.map((line) => String(line))
+        state.cards = Array.isArray(output.cards)
+          ? output.cards
+              .filter((card) => card && typeof card.label === "string" && typeof card.value === "string")
+              .map((card) => ({ label: card.label, value: card.value, hint: typeof card.hint === "string" ? card.hint : "" }))
+          : []
         state.loadedKey = key
         state.failedKey = ""
       } catch (error) {
@@ -98,15 +104,38 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire()
   }
 
+  const TABLE_HEADER = /^(Period|Model|Session|Day|Week|Month) .*Cost$/
+
+  function cardNode(card, index) {
+    const children = [
+      ui.text(card.label, { size: 11, lineHeight: 15, color: "text-muted", noWrap: true }),
+      ui.text(card.value, { size: 16, lineHeight: 22, weight: "semibold", color: "text-base", noWrap: true }),
+    ]
+    if (card.hint) {
+      children.push(ui.text(card.hint, { size: 11, lineHeight: 15, color: "text-muted", noWrap: true, truncate: true }))
+    }
+    return ui.col(
+      { key: "card-" + index, grow: 1, minW: 0, gap: 2, px: 10, py: 8, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 6 },
+      children,
+    )
+  }
+
   function lineNode(text, key) {
+    if (text.trim() === "") return ui.box({ key, h: 8 })
     if (text.length > 84) {
       // Footnote lines: wrap instead of clipping at the panel edge.
       return ui.box({ key, w: "full", px: 1, py: 1, gap: 0 }, [
         ui.text(text, { size: 11, lineHeight: 16, color: "text-muted", w: "full" }),
       ])
     }
+    if (text.startsWith("Session: ")) {
+      return ui.box({ key, w: "full", minH: 22, px: 1, gap: 0 }, [
+        ui.text(text, { size: 13, lineHeight: 20, weight: "semibold", color: "text-base", noWrap: true }),
+      ])
+    }
+    const tone = text.startsWith("TOTAL ") ? "accent" : TABLE_HEADER.test(text) ? "text-muted" : "text-base"
     return ui.box({ key, w: "full", minH: 18, px: 1, gap: 0 }, [
-      ui.rich([{ text, color: "text-base", mono: true }], {
+      ui.rich([{ text, color: tone, mono: true }], {
         mono: true,
         size: 12,
         lineHeight: 18,
@@ -168,14 +197,17 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text(state.loading ? "Loading..." : "No token usage recorded yet.", { size: 12, color: "text-muted" }),
         ])
       } else {
-        body = ui.col(
-          { w: "full", grow: 1, minH: 0, scrollY: true, py: 1 },
-          state.lines.map((line, index) => lineNode(line, "line-" + state.view + "-" + index)),
-        )
+        const children = []
+        if (state.cards.length > 0) {
+          children.push(ui.row({ w: "full", gap: 8, minW: 0 }, state.cards.map((card, index) => cardNode(card, index))))
+        }
+        state.lines.forEach((line, index) => children.push(lineNode(line, "line-" + state.view + "-" + index)))
+        body = ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 3, py: 2, gap: 6 }, children)
       }
 
-      const footer = ui.row({ w: "full", gap: 6, pad: 3, align: "center" }, [
+      const footer = ui.row({ w: "full", gap: 6, pad: 3, align: "center", justify: "between" }, [
         ui.button({ text: "Refresh", size: "small", onPress: view.Handler(() => refresh()) }),
+        ui.text("Updates when a turn finishes", { size: 11, color: "text-muted", noWrap: true }),
       ])
 
       return ui.col({ w: "full", h: "full", minH: 0, fill: "bg-base", color: "text-base" }, [

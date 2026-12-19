@@ -248,6 +248,12 @@ test("summary report shows today, this week, this month, this session and all ti
   assert.equal(cellsAfterLabel(rowFor("This session"), "This session")[0], "3K")
   assert.equal(cellsAfterLabel(rowFor("All time"), "All time")[0], "10K")
   assert.ok(report.lines.some((l) => l.includes("cache")))
+  assert.deepEqual(report.cards, [
+    { label: "Today", value: "1K", hint: "$0.00 · 1 req" },
+    { label: "This week", value: "3K", hint: "$0.00 · 2 reqs" },
+    { label: "This month", value: "6K", hint: "$0.00 · 3 reqs" },
+    { label: "This session", value: "3K", hint: "$0.00 · 2 reqs" },
+  ])
 })
 
 test("days report lists newest days first and caps at 14", () => {
@@ -335,6 +341,11 @@ test("session report breaks down the current session by model with a TOTAL row",
   assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["6", "1", "2", "0", "3", "1", "$0.00"])
   assert.ok(rows[2].startsWith("TOTAL "))
   assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["1.13K", "101", "22", "3", "1.01K", "2", "$0.50"])
+  assert.deepEqual(report.cards, [
+    { label: "Total tokens", value: "1.13K", hint: "1.01K cached" },
+    { label: "Cost", value: "$0.50", hint: "2 models" },
+    { label: "Requests", value: "2", hint: "101 in · 25 out" },
+  ])
 })
 
 test("models report breaks down all sessions by model with a TOTAL row", () => {
@@ -359,6 +370,22 @@ test("models report breaks down all sessions by model with a TOTAL row", () => {
   assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["1.5K", "1.5K", "0", "0", "0", "2", "$0.00"])
   assert.ok(rows[2].startsWith("TOTAL "))
   assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["3.5K", "3.5K", "0", "0", "0", "3", "$0.00"])
+  assert.deepEqual(report.cards, [
+    { label: "Total tokens", value: "3.5K", hint: "0 cached" },
+    { label: "Cost", value: "$0.00", hint: "2 models" },
+    { label: "Requests", value: "3", hint: "3.5K in · 0 out" },
+  ])
+})
+
+test("all view has totals cards", () => {
+  const now = local(2026, 12, 20, 18)
+  const entries = parseRows([row("s", now, { input: 1000, output: 100 }, { cost: 0.25 })])
+  const report = buildReport("all", { entries, sessions: [], sessionID: "s", now })
+  assert.deepEqual(report.cards, [
+    { label: "Total tokens", value: "1.1K", hint: "0 cached" },
+    { label: "Cost", value: "$0.25", hint: "Go priced + recorded" },
+    { label: "Requests", value: "1", hint: "1K in · 100 out" },
+  ])
 })
 
 test("sessions report lists root sessions by total, newest usage first, capped at 15", () => {
@@ -382,6 +409,8 @@ test("sessions report lists root sessions by total, newest usage first, capped a
   // Chat 19 (29 input) is second, and the small Root chat fell outside the top 15.
   assert.ok(dataRows.some((l) => l.includes("Chat 19")))
   assert.ok(!dataRows.some((l) => l.includes("Root chat")))
+  assert.deepEqual(report.cards.map((c) => c.label), ["Sessions", "Total tokens", "Cost"])
+  assert.equal(report.cards[0].value, "21")
 })
 
 test("reports handle no usage without throwing", () => {

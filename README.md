@@ -2,7 +2,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-lightweight-by-design)
-[![tests](https://img.shields.io/badge/tests-35%20passing-brightgreen.svg)](#development)
+[![tests](https://img.shields.io/badge/tests-36%20passing-brightgreen.svg)](#development)
 [![OpenCode](https://img.shields.io/badge/OpenCode-2.6.x-7aa2f7.svg)](#install)
 
 **A lightweight [OpenCode](https://opencode.ai) plugin that shows what you actually spend — real token usage and accurate OpenCode Go cost, per session, day, week and month.**
@@ -13,7 +13,7 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 
 ![Session tab](docs/panel-session.png)
 
-*Example output (sample data) — the **Session** tab shows the open tab's session (+ subagents), one row per model, and the TOTAL.*
+*The **Session** tab — rendered from the plugin's real report output for the "Anne Frank 3D animation pipeline" session: KPI cards, the open tab's session (+ subagents), one row per model, and the TOTAL.*
 
 ## Why lightweight by design
 
@@ -31,26 +31,26 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 - **Views:** summary (today, this week, this month, this session, all time), per-day (last 14 active days), per-week (last 12, Monday start), per-month (last 12), **current session with per-model breakdown + TOTAL**, **all sessions** (top 15, subagents rolled into their parent without double counting), and **all sessions by model + TOTAL**.
 - **Accurate OpenCode Go pricing:** per-request cost from the official public Go catalog — per-1M rates, reasoning billed as output, cache read/write rates, context-size tier overrides, and time-of-day multipliers (e.g. DeepSeek V4.1 Flash ×2 on Mon–Fri, UTC 01:00–04:00 and 06:00–10:00). Non-Go providers keep OpenCode's recorded cost; free models are `$0.00`; tiny non-zero costs show `<$0.01`.
 - **No token cost to view:** `/tokens` reports are admitted with `resume: false` (no model turn), and hooks strip the report messages from every future model request (normal turns, compaction, generation, titles).
-- **Desktop panel:** a "Tokens" session panel with tabs **Summary · Session · All sessions · Days · Weeks · Months · Models**, a Refresh button, and auto-refresh when a turn finishes.
+- **Desktop panel:** a "Tokens" session panel with tabs **Summary · Session · All sessions · Days · Weeks · Months · Models** — KPI cards on top (today/week/month/session, or totals with cached/requests hints), one row per model, a highlighted TOTAL row, wrapped footnotes, a Refresh button, and auto-refresh when a turn finishes.
 - **No telemetry, no third-party dependencies.**
 
 ## Screenshots
 
-*Example output rendered from the plugin's own report formatting with sample data.*
+*Rendered from the plugin's actual report output — real data from the "Anne Frank 3D animation pipeline" session.*
 
-| Session — per-model breakdown + TOTAL | Models — all sessions by model + TOTAL |
-| --- | --- |
-| ![Session tab](docs/panel-session.png) | ![Models tab](docs/panel-models.png) |
+**Session tab** — KPI cards, one row per model, highlighted TOTAL:
 
-| Summary — today / week / month / session / all time | All sessions — every session, biggest first |
+![Session tab](docs/panel-session.png)
+
+| Summary — today / week / month / session / all time | Chat — `/tokens session` |
 | --- | --- |
-| ![Summary tab](docs/panel-summary.png) | ![All sessions tab](docs/panel-all-sessions.png) |
+| ![Summary tab](docs/panel-summary.png) | ![Chat report](docs/chat-tokens.png) |
+
+The **All sessions**, **Days**, **Weeks**, **Months** and **Models** tabs use the same layout: KPI cards + table, with a highlighted TOTAL row where it applies.
 
 ### Chat commands
 
-Type `/tokens` in a session — the report is posted in the chat as a message, with no model turn:
-
-![Chat report](docs/chat-tokens.png)
+Type `/tokens` or `/tokens session` in a session — the report is posted in the chat as a message, with no model turn:
 
 ## Install
 
@@ -152,7 +152,7 @@ test/            node:test suites (usage, db, pricing)
 ## Development
 
 ```powershell
-npm test        # node --test (35 tests)
+npm test        # node --test (36 tests)
 ```
 
 Tests use fixture databases built with `node:sqlite` and run on Node 22.6+. The server plugin itself runs inside OpenCode's Bun runtime and uses `bun:sqlite` when available.
