@@ -18,7 +18,7 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 ## Why lightweight by design
 
 - **0 dependencies** — no npm packages; plain JavaScript.
-- **~44 KB total** — ~37 KB of code plus a 7 KB bundled price snapshot.
+- **~59 KB total** — ~52 KB of code (7 small files, no build step) plus a 7 KB bundled price snapshot.
 - **Read-only** — one SQLite query against `opencode.db` per report; nothing in OpenCode is modified, no background service, no HTTP port. SQLite extracts only the fields needed (model, tokens, cost, timestamp) in one pass, and the result is cached in memory until the database files change (~30 ms repeat views on a 16k-step DB).
 - **No polling** — the panel fetches only when you open it, switch tabs, press **Refresh**, or a turn finishes.
 - **0 tokens to view** — `/tokens` reports never start a model turn and are stripped from every future model request.
