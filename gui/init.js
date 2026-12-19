@@ -235,7 +235,7 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: PANEL_ID,
     title: "Tokens",
-    width: 600,
+    width: 660,
     order: 52,
     render: (view, props) => renderPanel(view, props),
   })

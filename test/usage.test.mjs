@@ -249,10 +249,10 @@ test("summary report shows today, this week, this month, this session and all ti
   assert.equal(cellsAfterLabel(rowFor("All time"), "All time")[0], "10K")
   assert.ok(report.lines.some((l) => l.includes("cache")))
   assert.deepEqual(report.cards, [
-    { label: "Today", value: "1K", hint: "$0.00 · 1 req" },
-    { label: "This week", value: "3K", hint: "$0.00 · 2 reqs" },
-    { label: "This month", value: "6K", hint: "$0.00 · 3 reqs" },
-    { label: "This session", value: "3K", hint: "$0.00 · 2 reqs" },
+    { label: "Today", value: "1K", hint: "$0.00 · 1 step" },
+    { label: "This week", value: "3K", hint: "$0.00 · 2 steps" },
+    { label: "This month", value: "6K", hint: "$0.00 · 3 steps" },
+    { label: "This session", value: "3K", hint: "$0.00 · 2 steps" },
   ])
 })
 
@@ -266,9 +266,14 @@ test("days report lists newest days first and caps at 14", () => {
   }
   const report = buildReport("days", { entries: parseRows(rows), sessions: [], sessionID: "s", now })
   const dataRows = tableRows(report.lines, "Day ")
-  assert.equal(dataRows.length, 14)
+  assert.equal(dataRows.length, 16) // 14 days + other row + TOTAL
   assert.equal(dataRows[0].split(/\s+/)[0], "2026-12-20")
   assert.equal(dataRows[13].split(/\s+/)[0], "2026-12-07")
+  // Inputs 15..20 fall into the other row; inputs 1..14 are shown.
+  assert.ok(dataRows[14].startsWith("other (6 days)"))
+  assert.deepEqual(cellsAfterLabel(dataRows[14], "other (6 days)"), ["105", "105", "0", "0", "0", "6", "$0.00"])
+  assert.ok(dataRows[15].startsWith("TOTAL "))
+  assert.deepEqual(cellsAfterLabel(dataRows[15], "TOTAL"), ["210", "210", "0", "0", "0", "20", "$0.00"])
 })
 
 test("weeks and months reports have the right keys and order", () => {
@@ -280,11 +285,11 @@ test("weeks and months reports have the right keys and order", () => {
   ])
   const weeks = buildReport("weeks", { entries, sessions: [], sessionID: "s", now })
   const weekRows = tableRows(weeks.lines, "Week ").map((l) => l.split(/\s+/)[0])
-  assert.deepEqual(weekRows, ["2026-12-14", "2026-11-30"])
+  assert.deepEqual(weekRows, ["2026-12-14", "2026-11-30", "TOTAL"])
 
   const months = buildReport("months", { entries, sessions: [], sessionID: "s", now })
   const monthRows = tableRows(months.lines, "Month").map((l) => l.split(/\s+/)[0])
-  assert.deepEqual(monthRows, ["2026-12", "2026-11"])
+  assert.deepEqual(monthRows, ["2026-12", "2026-11", "TOTAL"])
 })
 
 test("modelTotals groups by provider and model, sorted by total", () => {
@@ -332,19 +337,19 @@ test("session report breaks down the current session by model with a TOTAL row",
   assert.ok(report.title.includes("this session"))
   assert.ok(report.lines.some((l) => l.startsWith("Session: Root chat")))
   const header = report.lines.find((l) => l.startsWith("Model "))
-  assert.ok(header && header.endsWith("Cost"))
+  assert.ok(header && header.endsWith("Share"))
   const rows = tableRows(report.lines, "Model ")
   assert.equal(rows.length, 3)
   assert.ok(rows[0].startsWith("muse-ember-1.1"))
-  assert.deepEqual(cellsAfterLabel(rows[0], "muse-ember-1.1"), ["1.13K", "100", "20", "3", "1K", "1", "$0.50"])
+  assert.deepEqual(cellsAfterLabel(rows[0], "muse-ember-1.1"), ["1.13K", "100", "20", "3", "1K", "1", "$0.50", "100%"])
   assert.ok(rows[1].startsWith("deepseek-v4.1-flash"))
-  assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["6", "1", "2", "0", "3", "1", "$0.00"])
+  assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["6", "1", "2", "0", "3", "1", "$0.00", "0%"])
   assert.ok(rows[2].startsWith("TOTAL "))
-  assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["1.13K", "101", "22", "3", "1.01K", "2", "$0.50"])
+  assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["1.13K", "101", "22", "3", "1.01K", "2", "$0.50", "100%"])
   assert.deepEqual(report.cards, [
     { label: "Total tokens", value: "1.13K", hint: "1.01K cached" },
-    { label: "Cost", value: "$0.50", hint: "2 models" },
-    { label: "Requests", value: "2", hint: "101 in · 25 out" },
+    { label: "Cost", value: "$0.50", hint: "2 models · list price" },
+    { label: "Steps", value: "2", hint: "101 in · 25 out" },
   ])
 })
 
@@ -365,16 +370,62 @@ test("models report breaks down all sessions by model with a TOTAL row", () => {
   const rows = tableRows(report.lines, "Model ")
   assert.equal(rows.length, 3)
   assert.ok(rows[0].startsWith("muse-ember-1.1"))
-  assert.deepEqual(cellsAfterLabel(rows[0], "muse-ember-1.1"), ["2K", "2K", "0", "0", "0", "1", "$0.00"])
+  assert.deepEqual(cellsAfterLabel(rows[0], "muse-ember-1.1"), ["2K", "2K", "0", "0", "0", "1", "$0.00", "0%"])
   assert.ok(rows[1].startsWith("deepseek-v4.1-flash"))
-  assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["1.5K", "1.5K", "0", "0", "0", "2", "$0.00"])
+  assert.deepEqual(cellsAfterLabel(rows[1], "deepseek-v4.1-flash"), ["1.5K", "1.5K", "0", "0", "0", "2", "$0.00", "0%"])
   assert.ok(rows[2].startsWith("TOTAL "))
-  assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["3.5K", "3.5K", "0", "0", "0", "3", "$0.00"])
+  assert.deepEqual(cellsAfterLabel(rows[2], "TOTAL"), ["3.5K", "3.5K", "0", "0", "0", "3", "$0.00", "0%"])
   assert.deepEqual(report.cards, [
     { label: "Total tokens", value: "3.5K", hint: "0 cached" },
-    { label: "Cost", value: "$0.00", hint: "2 models" },
-    { label: "Requests", value: "3", hint: "3.5K in · 0 out" },
+    { label: "Cost", value: "$0.00", hint: "2 models · Go + recorded" },
+    { label: "Steps", value: "3", hint: "3.5K in · 0 out" },
   ])
+})
+
+test("models report sorts by cost and folds the long tail into an other row", () => {
+  const now = local(2026, 12, 20, 18)
+  const rows = []
+  for (let i = 1; i <= 12; i++) {
+    rows.push({
+      session_id: "s",
+      time_created: now,
+      data: JSON.stringify({
+        model: { providerID: "opencode-go", id: `model-${String(i).padStart(2, "0")}` },
+        tokens: { input: i * 100 },
+        cost: i / 100,
+      }),
+    })
+  }
+  const report = buildReport("models", { entries: parseRows(rows), sessions: [], sessionID: "s", now })
+  const dataRows = tableRows(report.lines, "Model ")
+  assert.equal(dataRows.length, 12) // top 10 by cost + other + TOTAL
+  assert.ok(dataRows[0].startsWith("model-12"))
+  assert.ok(dataRows[9].startsWith("model-03"))
+  assert.ok(dataRows[10].startsWith("other (2 models)"))
+  // Remaining model-02 ($0.02, 200 in) + model-01 ($0.01, 100 in) = $0.03 of $0.78.
+  assert.deepEqual(cellsAfterLabel(dataRows[10], "other (2 models)"), ["300", "300", "0", "0", "0", "2", "$0.03", "4%"])
+  assert.ok(dataRows[11].startsWith("TOTAL "))
+  assert.deepEqual(cellsAfterLabel(dataRows[11], "TOTAL"), ["7.8K", "7.8K", "0", "0", "0", "12", "$0.78", "100%"])
+  assert.equal(report.cards[1].value, "$0.78")
+})
+
+test("models report disambiguates a model offered by both opencode and opencode-go", () => {
+  const now = local(2026, 12, 20, 18)
+  const mk = (providerID, id, input) => ({
+    session_id: "s",
+    time_created: now,
+    data: JSON.stringify({ model: { providerID, id }, tokens: { input } }),
+  })
+  const entries = parseRows([
+    mk("opencode-go", "muse-ember-1.1-free", 100),
+    mk("opencode", "muse-ember-1.1-free", 2000),
+    mk("opencode-go", "deepseek-v4.1-flash", 50),
+  ])
+  const report = buildReport("models", { entries, sessions: [], sessionID: "s", now })
+  const rows = tableRows(report.lines, "Model ")
+  assert.ok(rows[0].startsWith("muse-ember-1.1-free (zen)"))
+  assert.ok(rows[1].startsWith("muse-ember-1.1-free (go)"))
+  assert.ok(rows[2].startsWith("deepseek-v4.1-flash "))
 })
 
 test("all view has totals cards", () => {
@@ -383,8 +434,8 @@ test("all view has totals cards", () => {
   const report = buildReport("all", { entries, sessions: [], sessionID: "s", now })
   assert.deepEqual(report.cards, [
     { label: "Total tokens", value: "1.1K", hint: "0 cached" },
-    { label: "Cost", value: "$0.25", hint: "Go priced + recorded" },
-    { label: "Requests", value: "1", hint: "1K in · 100 out" },
+    { label: "Cost", value: "$0.25", hint: "Go + recorded" },
+    { label: "Steps", value: "1", hint: "1K in · 100 out" },
   ])
 })
 
@@ -401,7 +452,9 @@ test("sessions report lists root sessions by total, newest usage first, capped a
   }
   const report = buildReport("sessions", { entries: parseRows(rows), sessions, sessionID: "root", now })
   const dataRows = tableRows(report.lines, "Session ")
-  assert.equal(dataRows.length, 15)
+  assert.equal(dataRows.length, 17) // top 15 + other row + TOTAL
+  const header = report.lines.find((l) => l.startsWith("Session "))
+  assert.ok(header && header.endsWith("Share"))
   // Chat 0 is a root that spent 10 + its child's 1000; its kid is not a separate row.
   assert.ok(dataRows[0].includes("Chat 0"))
   assert.equal(cellsAfterLabel(dataRows[0], "Chat 0 ")[0], "1.01K")
@@ -409,6 +462,10 @@ test("sessions report lists root sessions by total, newest usage first, capped a
   // Chat 19 (29 input) is second, and the small Root chat fell outside the top 15.
   assert.ok(dataRows.some((l) => l.includes("Chat 19")))
   assert.ok(!dataRows.some((l) => l.includes("Root chat")))
+  assert.ok(dataRows[15].startsWith("other (6 sessions)"))
+  assert.deepEqual(cellsAfterLabel(dataRows[15], "other (6 sessions)"), ["70", "70", "0", "0", "0", "6", "$0.00", "0%"])
+  assert.ok(dataRows[16].startsWith("TOTAL "))
+  assert.deepEqual(cellsAfterLabel(dataRows[16], "TOTAL"), ["1.4K", "1.4K", "0", "0", "0", "22", "$0.00", "0%"])
   assert.deepEqual(report.cards.map((c) => c.label), ["Sessions", "Total tokens", "Cost"])
   assert.equal(report.cards[0].value, "21")
 })

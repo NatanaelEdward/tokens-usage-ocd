@@ -5,8 +5,9 @@ const MAX_DAYS = 14
 const MAX_WEEKS = 12
 const MAX_MONTHS = 12
 const MAX_SESSIONS = 15
-const MAX_TITLE = 30
-const MAX_MODEL = 28
+const MAX_TITLE = 28
+const MAX_MODEL = 26
+const MAX_MODELS = 10
 
 const num = (value) => (typeof value === "number" && Number.isFinite(value) ? value : undefined)
 const pad2 = (n) => String(n).padStart(2, "0")
@@ -261,14 +262,38 @@ export function sessionTotals(entries, sessions, rootSessionID) {
   return totals((entries ?? []).filter((e) => ids.has(e.sessionID)))
 }
 
-/** "provider/model", with OpenCode's own providers shortened to the model id. */
-export function modelLabel(providerID, modelID) {
+/**
+ * "provider/model", with OpenCode's own providers shortened to the model id.
+ * When the same model id exists under several providers, `sharedIds` forces a provider tag:
+ * "(go)" for opencode-go, "(zen)" for opencode, or "provider/" for others.
+ */
+export function modelLabel(providerID, modelID, sharedIds) {
   const model = modelID || "(unknown)"
+  if (sharedIds && sharedIds.has(modelID)) {
+    if (providerID === "opencode-go") return `${model} (go)`
+    if (providerID === "opencode") return `${model} (zen)`
+    if (providerID) return `${providerID}/${model}`
+  }
   if (!providerID || providerID === "opencode-go" || providerID === "opencode") return model
   return `${providerID}/${model}`
 }
 
-/** One row per provider/model, biggest total first. */
+/** Model ids that appear under more than one provider (their labels need a provider tag). */
+function sharedModelIds(rows) {
+  const providers = new Map()
+  for (const row of rows) {
+    if (!row.modelID || row.modelID === "(unknown)") continue
+    let set = providers.get(row.modelID)
+    if (!set) {
+      set = new Set()
+      providers.set(row.modelID, set)
+    }
+    set.add(row.providerID)
+  }
+  return new Set([...providers].filter(([, set]) => set.size > 1).map(([id]) => id))
+}
+
+/** One row per provider/model, most expensive first, then biggest total. */
 export function modelTotals(entries) {
   const map = new Map()
   for (const e of entries ?? []) {
@@ -284,8 +309,8 @@ export function modelTotals(entries) {
   }
   return [...map.values()].sort(
     (a, b) =>
-      b.totals.total - a.totals.total ||
       b.totals.cost - a.totals.cost ||
+      b.totals.total - a.totals.total ||
       (a.modelID < b.modelID ? -1 : a.modelID > b.modelID ? 1 : 0),
   )
 }
@@ -334,7 +359,11 @@ export function buildViews(entries, sessions = [], currentSessionID = "", now = 
     if (e.at > acc.lastAt) acc.lastAt = e.at
   }
   const sessionRows = [...perRoot.values()].sort(
-    (a, b) => b.totals.total - a.totals.total || b.lastAt - a.lastAt || (a.sessionID < b.sessionID ? -1 : 1),
+    (a, b) =>
+      b.totals.cost - a.totals.cost ||
+      b.totals.total - a.totals.total ||
+      b.lastAt - a.lastAt ||
+      (a.sessionID < b.sessionID ? -1 : 1),
   )
 
   const dayStart = startOfDay(now)
@@ -369,15 +398,16 @@ function renderTable(columns, rows) {
   return [fmt(columns.map((c) => c.label)), ...rows.map(fmt)]
 }
 
-const PERIOD_COLUMNS = (label) => [
+const PERIOD_COLUMNS = (label, withShare = false) => [
   { label, align: "left" },
   { label: "Total", align: "right" },
   { label: "Input", align: "right" },
   { label: "Output", align: "right" },
   { label: "Think", align: "right" },
   { label: "Cache", align: "right" },
-  { label: "Reqs", align: "right" },
+  { label: "Steps", align: "right" },
   { label: "Cost", align: "right" },
+  ...(withShare ? [{ label: "Share", align: "right" }] : []),
 ]
 
 function numericCells(t) {
@@ -392,8 +422,29 @@ function numericCells(t) {
   ]
 }
 
+function shareText(cost, totalCost) {
+  if (!(totalCost > 0) || !(cost > 0)) return "0%"
+  const pct = (cost / totalCost) * 100
+  return pct < 1 ? "<1%" : `${Math.round(pct)}%`
+}
+
+function sumTotals(list) {
+  const acc = emptyTotals()
+  for (const t of list) {
+    acc.requests += t.requests
+    acc.input += t.input
+    acc.output += t.output
+    acc.reasoning += t.reasoning
+    acc.cacheRead += t.cacheRead
+    acc.cacheWrite += t.cacheWrite
+    acc.cost += t.cost
+  }
+  acc.total = acc.input + acc.output + acc.reasoning + acc.cacheRead + acc.cacheWrite
+  return acc
+}
+
 const NOTE =
-  "Total = input + output + reasoning + cache read + cache write. Cache = cache read + cache write. Cost = OpenCode Go list price for opencode-go models (incl. peak-hour multipliers and context tiers), otherwise OpenCode's recorded cost."
+  "Total includes cache reads and writes. Cost = OpenCode Go list price (peak hours and context tiers included) for opencode-go models; otherwise OpenCode's recorded cost."
 
 function truncate(text, max) {
   return text.length > max ? text.slice(0, max - 1) + "…" : text
@@ -417,8 +468,8 @@ function metricRows(t) {
   ]
 }
 
-function reqWord(n) {
-  return `${n} ${n === 1 ? "req" : "reqs"}`
+function stepWord(n) {
+  return `${n} ${n === 1 ? "step" : "steps"}`
 }
 
 function modelWord(n) {
@@ -429,7 +480,7 @@ function cardsForTotals(t, costHint) {
   return [
     { label: "Total tokens", value: formatCount(t.total), hint: `${formatCount(t.cacheRead + t.cacheWrite)} cached` },
     { label: "Cost", value: formatCost(t.cost), hint: costHint },
-    { label: "Requests", value: String(t.requests), hint: `${formatCount(t.input)} in · ${formatCount(t.output + t.reasoning)} out` },
+    { label: "Steps", value: String(t.requests), hint: `${formatCount(t.input)} in · ${formatCount(t.output + t.reasoning)} out` },
   ]
 }
 
@@ -439,7 +490,7 @@ function summaryCards(views) {
     ["This week", views.week],
     ["This month", views.month],
     ["This session", views.session],
-  ].map(([label, t]) => ({ label, value: formatCount(t.total), hint: `${formatCost(t.cost)} · ${reqWord(t.requests)}` }))
+  ].map(([label, t]) => ({ label, value: formatCount(t.total), hint: `${formatCost(t.cost)} · ${stepWord(t.requests)}` }))
 }
 
 /** Builds a report for one view: summary | days | weeks | months | session | sessions | models | all. */
@@ -452,13 +503,18 @@ export function buildReport(view, ctx = {}) {
 
   if (view === "days" || view === "weeks" || view === "months") {
     const spec = {
-      days: { title: "Token usage by day", label: "Day", rows: views.days, max: MAX_DAYS },
-      weeks: { title: "Token usage by week (starts Monday)", label: "Week", rows: views.weeks, max: MAX_WEEKS },
-      months: { title: "Token usage by month", label: "Month", rows: views.months, max: MAX_MONTHS },
+      days: { title: "Token usage by day", label: "Day", unit: "days", rows: views.days, max: MAX_DAYS },
+      weeks: { title: "Token usage by week (starts Monday)", label: "Week", unit: "weeks", rows: views.weeks, max: MAX_WEEKS },
+      months: { title: "Token usage by month", label: "Month", unit: "months", rows: views.months, max: MAX_MONTHS },
     }[view]
     if (spec.rows.length === 0) return { title: spec.title, lines: ["No token usage recorded yet."] }
-    const rows = spec.rows.slice(0, spec.max).map((r) => [r.key, ...numericCells(r.totals)])
-    return { title: spec.title, lines: [...renderTable(PERIOD_COLUMNS(spec.label), rows), "", NOTE] }
+    const shown = spec.rows.slice(0, spec.max).map((r) => [r.key, ...numericCells(r.totals)])
+    const rest = spec.rows.slice(spec.max)
+    if (rest.length > 0) {
+      shown.push([`other (${rest.length} ${spec.unit})`, ...numericCells(sumTotals(rest.map((r) => r.totals)))])
+    }
+    shown.push(["TOTAL", ...numericCells(views.all)])
+    return { title: spec.title, lines: [...renderTable(PERIOD_COLUMNS(spec.label), shown), "", NOTE] }
   }
 
   if (view === "session") {
@@ -469,40 +525,61 @@ export function buildReport(view, ctx = {}) {
     if (t.requests === 0) return { title, lines: [`Session: ${name}`, "", "No token usage recorded yet."] }
     const ids = subtreeIds(sessions, sessionID)
     const models = modelTotals((entries ?? []).filter((e) => ids.has(e.sessionID)))
+    const shared = sharedModelIds(models)
     const rows = models.map((r) => [
-      truncate(modelLabel(r.providerID, r.modelID), MAX_MODEL),
+      truncate(modelLabel(r.providerID, r.modelID, shared), MAX_MODEL),
       ...numericCells(r.totals),
+      shareText(r.totals.cost, t.cost),
     ])
-    rows.push(["TOTAL", ...numericCells(t)])
+    rows.push(["TOTAL", ...numericCells(t), shareText(t.cost, t.cost)])
     return {
       title,
-      lines: [`Session: ${name}`, "", ...renderTable(PERIOD_COLUMNS("Model"), rows), "", NOTE],
-      cards: cardsForTotals(t, modelWord(models.length)),
+      lines: [`Session: ${name}`, "", ...renderTable(PERIOD_COLUMNS("Model", true), rows), "", NOTE],
+      cards: cardsForTotals(t, `${modelWord(models.length)} · list price`),
     }
   }
 
   if (view === "sessions") {
     const title = "Token usage by session (+ subagents)"
     if (views.sessions.length === 0) return { title, lines: ["No token usage recorded yet."] }
-    const rows = views.sessions.slice(0, MAX_SESSIONS).map((s) => [truncate(s.title, MAX_TITLE), ...numericCells(s.totals)])
+    const totalCost = views.all.cost
+    const rows = views.sessions
+      .slice(0, MAX_SESSIONS)
+      .map((s) => [truncate(s.title, MAX_TITLE), ...numericCells(s.totals), shareText(s.totals.cost, totalCost)])
+    const rest = views.sessions.slice(MAX_SESSIONS)
+    if (rest.length > 0) {
+      const other = sumTotals(rest.map((r) => r.totals))
+      rows.push([`other (${rest.length} ${rest.length === 1 ? "session" : "sessions"})`, ...numericCells(other), shareText(other.cost, totalCost)])
+    }
+    rows.push(["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)])
     const cards = [
       { label: "Sessions", value: String(views.sessions.length), hint: "root sessions" },
       { label: "Total tokens", value: formatCount(views.all.total), hint: `${formatCount(views.all.cacheRead + views.all.cacheWrite)} cached` },
-      { label: "Cost", value: formatCost(views.all.cost), hint: reqWord(views.all.requests) },
+      { label: "Cost", value: formatCost(views.all.cost), hint: stepWord(views.all.requests) },
     ]
-    return { title, lines: [...renderTable(PERIOD_COLUMNS("Session"), rows), "", NOTE], cards }
+    return { title, lines: [...renderTable(PERIOD_COLUMNS("Session", true), rows), "", NOTE], cards }
   }
 
   if (view === "models") {
     const title = "Token usage by model (all sessions)"
-    const rows = modelTotals(entries)
-    if (rows.length === 0) return { title, lines: ["No token usage recorded yet."] }
-    const tableRows = rows.map((r) => [truncate(modelLabel(r.providerID, r.modelID), MAX_MODEL), ...numericCells(r.totals)])
-    tableRows.push(["TOTAL", ...numericCells(views.all)])
+    const all = modelTotals(entries)
+    if (all.length === 0) return { title, lines: ["No token usage recorded yet."] }
+    const totalCost = views.all.cost
+    const shared = sharedModelIds(all)
+    const labelOf = (r) => truncate(modelLabel(r.providerID, r.modelID, shared), MAX_MODEL)
+    const rows = all
+      .slice(0, MAX_MODELS)
+      .map((r) => [labelOf(r), ...numericCells(r.totals), shareText(r.totals.cost, totalCost)])
+    const rest = all.slice(MAX_MODELS)
+    if (rest.length > 0) {
+      const other = sumTotals(rest.map((r) => r.totals))
+      rows.push([`other (${rest.length} ${rest.length === 1 ? "model" : "models"})`, ...numericCells(other), shareText(other.cost, totalCost)])
+    }
+    rows.push(["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)])
     return {
       title,
-      lines: [...renderTable(PERIOD_COLUMNS("Model"), tableRows), "", NOTE],
-      cards: cardsForTotals(views.all, modelWord(rows.length)),
+      lines: [...renderTable(PERIOD_COLUMNS("Model", true), rows), "", NOTE],
+      cards: cardsForTotals(views.all, `${modelWord(all.length)} · Go + recorded`),
     }
   }
 
@@ -510,7 +587,7 @@ export function buildReport(view, ctx = {}) {
     return {
       title: "Token usage (all time)",
       lines: [...renderTable(METRIC_COLUMNS, metricRows(views.all)), "", NOTE],
-      cards: cardsForTotals(views.all, "Go priced + recorded"),
+      cards: cardsForTotals(views.all, "Go + recorded"),
     }
   }
 
@@ -562,7 +639,7 @@ export const HELP_TEXT = [
   "  /tokens week      last 12 active weeks (Monday start)",
   "  /tokens month     last 12 active months",
   "  /tokens session   this session + subagents, per model and total",
-  "  /tokens sessions  top 15 sessions by tokens",
+  "  /tokens sessions  top 15 sessions by cost (+ other, total)",
   "  /tokens models    all sessions, per model and total",
   "  /tokens all       all-time totals",
 ].join("\n")
