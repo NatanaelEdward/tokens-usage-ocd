@@ -1,8 +1,29 @@
 # Tokens Usage OCD
 
-A personal [OpenCode](https://opencode.ai) plugin that shows your **real** token usage — every request, not the context-window snapshot — with per-session, daily, weekly and monthly views, accurate **OpenCode Go** pricing (peak-hour multipliers and context tiers included), a small **Desktop panel**, and `/tokens` chat commands.
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-lightweight-by-design)
+[![tests](https://img.shields.io/badge/tests-35%20passing-brightgreen.svg)](#development)
+[![OpenCode](https://img.shields.io/badge/OpenCode-2.6.x-7aa2f7.svg)](#install)
 
-Works on OpenCode Desktop 2.6.x (tested on 2.6.4 / 2.6.5, Windows). Server side runs on OpenCode's Bun runtime; tests run on Node.
+**A lightweight [OpenCode](https://opencode.ai) plugin that shows what you actually spend — real token usage and accurate OpenCode Go cost, per session, day, week and month.**
+
+No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no polling. Just a small local plugin with a Desktop panel and `/tokens` chat commands.
+
+> "Real" means every request — input, output, reasoning, cache read/write, and compaction requests — **not** the context-window snapshot. Cost is priced per request from OpenCode Go's official public price catalog, including peak-hour multipliers and context-size tiers.
+
+![Session tab](docs/panel-session.png)
+
+*Example output (sample data) — the **Session** tab shows the open tab's session (+ subagents), one row per model, and the TOTAL.*
+
+## Why lightweight by design
+
+- **0 dependencies** — no npm packages; plain JavaScript.
+- **~44 KB total** — ~37 KB of code plus a 7 KB bundled price snapshot.
+- **Read-only** — one SQLite query against `opencode.db` per report; nothing in OpenCode is modified, no background service, no HTTP port.
+- **No polling** — the panel fetches only when you open it, switch tabs, press **Refresh**, or a turn finishes.
+- **0 tokens to view** — `/tokens` reports never start a model turn and are stripped from every future model request.
+- **1 public request a day** — `GET https://opencode.ai/inference/go/v1/models` to refresh prices (no key, no user data); falls back to cache and then the bundled snapshot when offline.
+- **One folder** — server plugin (`server.js`, `usage.js`, `db.js`, `pricing.js`) + Desktop panel (`gui/`).
 
 ## Features
 
@@ -11,7 +32,25 @@ Works on OpenCode Desktop 2.6.x (tested on 2.6.4 / 2.6.5, Windows). Server side 
 - **Accurate OpenCode Go pricing:** per-request cost from the official public Go catalog — per-1M rates, reasoning billed as output, cache read/write rates, context-size tier overrides, and time-of-day multipliers (e.g. DeepSeek V4.1 Flash ×2 on Mon–Fri, UTC 01:00–04:00 and 06:00–10:00). Non-Go providers keep OpenCode's recorded cost; free models are `$0.00`; tiny non-zero costs show `<$0.01`.
 - **No token cost to view:** `/tokens` reports are admitted with `resume: false` (no model turn), and hooks strip the report messages from every future model request (normal turns, compaction, generation, titles).
 - **Desktop panel:** a "Tokens" session panel with tabs **Summary · Session · All sessions · Days · Weeks · Months · Models**, a Refresh button, and auto-refresh when a turn finishes.
-- **No telemetry, no third-party dependencies.** The only network request is a daily public `GET https://opencode.ai/inference/go/v1/models` to refresh Go prices (no key, no user data). It falls back to a cached copy or the bundled snapshot when offline.
+- **No telemetry, no third-party dependencies.**
+
+## Screenshots
+
+*Example output rendered from the plugin's own report formatting with sample data.*
+
+| Session — per-model breakdown + TOTAL | Models — all sessions by model + TOTAL |
+| --- | --- |
+| ![Session tab](docs/panel-session.png) | ![Models tab](docs/panel-models.png) |
+
+| Summary — today / week / month / session / all time | All sessions — every session, biggest first |
+| --- | --- |
+| ![Summary tab](docs/panel-summary.png) | ![All sessions tab](docs/panel-all-sessions.png) |
+
+### Chat commands
+
+Type `/tokens` in a session — the report is posted in the chat as a message, with no model turn:
+
+![Chat report](docs/chat-tokens.png)
 
 ## Install
 
@@ -21,7 +60,9 @@ The plugin is a local plugin folder discovered automatically by OpenCode.
 git clone https://github.com/NatanaelEdward/tokens-usage-ocd "$env:USERPROFILE\.config\opencode\plugins\usage-tracker"
 ```
 
-(Or copy this folder to `~/.config/opencode/plugins/usage-tracker`.) Restart OpenCode Desktop. The Desktop asks you to approve the GUI part once (capability `server-rpc` — used only to fetch this plugin's own report); approve it in **Settings → Extensions → Plugins** if no prompt appears. Approval is tied to a hash of the GUI files, so editing them asks again.
+(macOS / Linux: `git clone https://github.com/NatanaelEdward/tokens-usage-ocd ~/.config/opencode/plugins/usage-tracker`)
+
+Or copy this folder to `~/.config/opencode/plugins/usage-tracker`. Restart OpenCode Desktop. The Desktop asks you to approve the GUI part once (capability `server-rpc` — used only to fetch this plugin's own report); approve it in **Settings → Extensions → Plugins** if no prompt appears. Approval is tied to a hash of the GUI files, so editing them asks again.
 
 Requirements: OpenCode 2.6.x. Node.js 22.6+ only for running the tests.
 
@@ -104,6 +145,7 @@ pricing.js       Go price catalog loader (network + cache + bundled fallback)
 go-prices.json   Bundled snapshot of the Go price catalog
 gui/plugin.toml  Desktop GUI manifest (contract 1.21, capability server-rpc)
 gui/init.js      Desktop "Tokens" panel and /tokens-panel command
+docs/            Screenshots used in this README
 test/            node:test suites (usage, db, pricing)
 ```
 

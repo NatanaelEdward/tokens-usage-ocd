@@ -99,6 +99,12 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function lineNode(text, key) {
+    if (text.length > 84) {
+      // Footnote lines: wrap instead of clipping at the panel edge.
+      return ui.box({ key, w: "full", px: 1, py: 1, gap: 0 }, [
+        ui.text(text, { size: 11, lineHeight: 16, color: "text-muted", w: "full" }),
+      ])
+    }
     return ui.box({ key, w: "full", minH: 18, px: 1, gap: 0 }, [
       ui.rich([{ text, color: "text-base", mono: true }], {
         mono: true,
