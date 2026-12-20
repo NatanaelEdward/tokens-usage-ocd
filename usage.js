@@ -710,7 +710,7 @@ export function viewForArgs(text) {
 }
 
 export const HELP_TEXT = [
-  "Token usage commands (real tokens across every request, local time):",
+  "Token usage commands (each opens the Tokens panel):",
   "  /tokens           today, this week, this month, this session, all time",
   "  /tokens day       last 14 active days",
   "  /tokens week      last 12 active weeks (Monday start)",
@@ -721,7 +721,7 @@ export const HELP_TEXT = [
   "  /tokens all       all-time totals",
 ].join("\n")
 
-// Reports are posted as user messages with resume:false; these markers let every model request drop them again.
+// Legacy report messages from older plugin versions carry these markers; model requests drop them.
 export const REPORT_METADATA_KEY = "usageTracker"
 const REPORT_START = "[usage-tracker report]"
 const REPORT_END = "[end usage-tracker report]"

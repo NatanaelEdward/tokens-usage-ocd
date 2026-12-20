@@ -6,6 +6,7 @@ const RPC_ID = "usage-tracker"
 const PANEL_ID = "tokens"
 const VIEWS = [
   { id: "summary", label: "Summary" },
+  { id: "all", label: "All time" },
   { id: "session", label: "Session" },
   { id: "sessions", label: "All sessions" },
   { id: "days", label: "Days" },
@@ -13,6 +14,27 @@ const VIEWS = [
   { id: "months", label: "Months" },
   { id: "models", label: "Models" },
 ]
+const VIEW_ALIASES = {
+  "": "summary",
+  summary: "summary",
+  all: "all",
+  day: "days",
+  days: "days",
+  week: "weeks",
+  weeks: "weeks",
+  month: "months",
+  months: "months",
+  session: "session",
+  sessions: "sessions",
+  model: "models",
+  models: "models",
+  help: "help",
+}
+
+function viewForArgs(text) {
+  const key = String(text ?? "").trim().toLowerCase().split(/\s+/)[0] ?? ""
+  return VIEW_ALIASES[key] ?? "help"
+}
 
 // The host wraps RPC output as { output } or { data: { output } }; accept both.
 function unwrapRpc(response) {
@@ -34,6 +56,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const Sessions = ctx.GetService("Sessions")
   const Layout = ctx.GetService("Layout")
+  const Toast = ctx.GetService("Toast")
   const changed = ctx.CreateSignal()
   const states = new Map()
 
@@ -334,17 +357,30 @@ module.exports = plugin.defineWindow((ctx) => {
     })
   }
 
-  function openPanel(toggle) {
+  function openPanel(view) {
     const session = Sessions.Routed()
     if (!session || typeof session.id !== "string" || session.id === "") return
-    if (toggle) {
-      const current = Layout.PanelState(PANEL_ID, session.id)
-      if (current === "visible" || current === "selected") {
-        Layout.ClosePanel(PANEL_ID, { sessionId: session.id })
-        return
-      }
-    }
+    const state = stateFor(session.id)
+    state.view = view
+    state.loadedKey = ""
+    state.failedKey = ""
+    changed.Fire()
     Layout.OpenPanel(PANEL_ID, { sessionId: session.id, mode: "select" })
+  }
+
+  async function showHelp(sessionId) {
+    try {
+      const response = await Server.RpcAsync(RPC_ID, "report", { sessionID: sessionId, view: "help" })
+      const output = unwrapRpc(response)
+      const lines = output && Array.isArray(output.lines) ? output.lines.map((line) => String(line)) : []
+      Toast.Show({
+        title: output && typeof output.title === "string" ? output.title : "Token usage commands",
+        description: lines.join("\n"),
+        duration: 15,
+      })
+    } catch (error) {
+      Toast.Error("Token usage", error && error.message ? error.message : String(error))
+    }
   }
 
   ctx.AddPanel({
@@ -355,14 +391,22 @@ module.exports = plugin.defineWindow((ctx) => {
     render: (view, props) => renderPanel(view, props),
   })
 
+  // Client-side slash command: opens the panel with no session message and therefore no model turn.
   ctx.AddCommand({
     id: "open",
     title: "Tokens: Open usage panel",
     description: "Real token usage per session, day, week and month",
     group: "Usage tracker",
     section: "session",
-    slash: { name: "tokens-panel" },
-    run: (input) => openPanel(String(input == null ? "" : input).trim() === ""),
+    requiresSession: true,
+    slash: { name: "tokens", arguments: true },
+    run: (input) => {
+      const session = Sessions.Routed()
+      if (!session || typeof session.id !== "string" || session.id === "") return
+      const view = viewForArgs(input)
+      if (view === "help") return showHelp(session.id)
+      openPanel(view)
+    },
   })
 
   // Refresh the cached report when a turn finishes so the panel stays current while open.

@@ -1,4 +1,4 @@
-// OpenCode server plugin: /tokens command (posts a report, no model turn) and the usage-tracker RPC for Desktop.
+// OpenCode server plugin: usage-tracker RPC for Desktop, plus legacy report cleanup hooks.
 import { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
 import { loadUsageData } from "./db.js"
@@ -6,13 +6,10 @@ import { loadGoPrices } from "./pricing.js"
 import {
   buildReport,
   containsReport,
-  formatReportText,
   HELP_TEXT,
   parseRows,
-  REPORT_METADATA_KEY,
   viewForArgs,
   withoutReportMessages,
-  wrapReportMessage,
 } from "./usage.js"
 
 const UsageTrackerRpc = Rpc.define({
@@ -130,40 +127,8 @@ export default Plugin.define({
       },
     })
 
-    // Waits for an idle session (resolves at once when already idle), then admits the report as a
-    // user message that never starts a model turn; the hooks below keep it out of every model request.
-    const postReport = async (sessionID, text) => {
-      try {
-        await ctx.session.wait({ sessionID })
-      } catch {
-        // Session already gone or wait unavailable: post anyway.
-      }
-      await ctx.session.prompt({
-        sessionID,
-        text: wrapReportMessage(text),
-        metadata: { [REPORT_METADATA_KEY]: { at: Date.now() } },
-        delivery: "steer",
-        resume: false,
-      })
-    }
-
-    await ctx.command.transform((editor) => {
-      editor.add({
-        name: "tokens",
-        description: "Token usage: summary (default), day, week, month, session, sessions, all.",
-        async execute(invocation) {
-          const view = viewForArgs(invocation?.prompt?.text ?? "")
-          try {
-            const report = await reportFor(view, invocation.sessionID ?? "")
-            await postReport(invocation.sessionID, view === "help" ? HELP_TEXT : formatReportText(report))
-          } catch (error) {
-            await postReport(invocation.sessionID, `Token usage failed: ${errorText(error)}`).catch(() => {})
-          }
-        },
-      })
-    })
-
-    // Keep the posted reports out of every model request (normal turns, compaction, generated text, titles).
+    // Older plugin versions queued report messages in the session inbox; keep any already
+    // admitted reports out of every model request (normal turns, compaction, generation, titles).
     for (const hook of ["context", "compaction", "generate"]) {
       await ctx.session.hook(hook, (event) => {
         event.messages = withoutReportMessages(event.messages)

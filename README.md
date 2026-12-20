@@ -2,12 +2,12 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-lightweight-by-design)
-[![tests](https://img.shields.io/badge/tests-40%20passing-brightgreen.svg)](#development)
+[![tests](https://img.shields.io/badge/tests-43%20passing-brightgreen.svg)](#development)
 [![OpenCode](https://img.shields.io/badge/OpenCode-2.6.x-7aa2f7.svg)](#install)
 
 **A lightweight [OpenCode](https://opencode.ai) plugin that shows what you actually spend — real token usage and accurate OpenCode Go cost, per session, day, week and month.**
 
-No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no polling. Just a small local plugin with a Desktop panel and `/tokens` chat commands.
+No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no polling. Just a small local plugin with a Desktop panel and `/tokens` slash command.
 
 > "Real" means every request — input, output, reasoning, cache read/write, and compaction requests — **not** the context-window snapshot. Cost is priced per request from OpenCode Go's official public price catalog, including peak-hour multipliers and context-size tiers.
 
@@ -18,10 +18,10 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 ## Why lightweight by design
 
 - **0 dependencies** — no npm packages; plain JavaScript.
-- **~59 KB total** — ~52 KB of code (7 small files, no build step) plus a 7 KB bundled price snapshot.
+- **~62 KB total** — ~54 KB of code (7 small files, no build step) plus a 7 KB bundled price snapshot.
 - **Read-only** — one SQLite query against `opencode.db` per report; nothing in OpenCode is modified, no background service, no HTTP port. SQLite extracts only the fields needed (model, tokens, cost, timestamp) in one pass, and the result is cached in memory until the database files change (~30 ms repeat views on a 16k-step DB).
 - **No polling** — the panel fetches only when you open it, switch tabs, press **Refresh**, or a turn finishes.
-- **0 tokens to view** — `/tokens` reports never start a model turn and are stripped from every future model request.
+- **0 tokens to view** — `/tokens` opens the Desktop panel at the requested tab; it never posts a message or starts a model turn.
 - **1 public request a day** — `GET https://opencode.ai/inference/go/v1/models` to refresh prices (no key, no user data); falls back to cache and then the bundled snapshot when offline.
 - **One folder** — server plugin (`server.js`, `usage.js`, `db.js`, `pricing.js`) + Desktop panel (`gui/`).
 
@@ -30,8 +30,8 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 - **Real usage, not context:** sums the `tokens` recorded on every assistant request and every compaction request in OpenCode's local database (`opencode.db`, opened read-only). Context-window snapshots are ignored.
 - **Views:** summary (today, this week, this month, this session, all time); per-day (14 newest active days + `other` + TOTAL), per-week (12, Monday start) and per-month (12) with the same `other` + TOTAL tail; **current session** with per-model breakdown, cost Share % and TOTAL; **all sessions** (top 15 by cost + `other` + TOTAL; subagents rolled into their parent without double counting); and **models** by cost (top 10 + `other` + TOTAL, cost Share %). A model id offered by both `opencode` and `opencode-go` is tagged `(zen)` / `(go)` so rows stay distinct.
 - **Accurate OpenCode Go pricing:** per-request cost from the official public Go catalog — per-1M rates, reasoning billed as output, cache read/write rates, context-size tier overrides, and time-of-day multipliers (e.g. DeepSeek V4.1 Flash ×2 on Mon–Fri, UTC 01:00–04:00 and 06:00–10:00). Non-Go providers keep OpenCode's recorded cost; free models are `$0.00`; tiny non-zero costs show `<$0.01`.
-- **No token cost to view:** `/tokens` reports are admitted with `resume: false` (no model turn), and hooks strip the report messages from every future model request (normal turns, compaction, generation, titles).
-- **Desktop panel:** a "Tokens" session panel with tabs **Summary · Session · All sessions · Days · Weeks · Months · Models** — KPI cards on top (today/week/month/session, or totals with cached/steps hints), cost-sorted rows with cost Share %, a highlighted TOTAL row, wrapped footnotes, a Refresh button, and auto-refresh when a turn finishes.
+- **No token cost to view:** `/tokens` is a Desktop GUI slash command: it opens the panel at the requested tab and never puts anything in the session inbox or model context.
+- **Desktop panel:** a "Tokens" session panel with tabs **Summary · All time · Session · All sessions · Days · Weeks · Months · Models** — KPI cards on top (today/week/month/session, or totals with cached/steps hints), cost-sorted rows with cost Share %, a highlighted TOTAL row, wrapped footnotes, a Refresh button, and auto-refresh when a turn finishes.
 - **No telemetry, no third-party dependencies.**
 
 ## Screenshots
@@ -42,15 +42,11 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 
 ![Session tab](docs/panel-session.png)
 
-| Summary — today / week / month / session / all time | Chat — `/tokens session` |
-| --- | --- |
-| ![Summary tab](docs/panel-summary.png) | ![Chat report](docs/chat-tokens.png) |
+| Summary — today / week / month / session / all time |
+| --- |
+| ![Summary tab](docs/panel-summary.png) |
 
-The **All sessions**, **Days**, **Weeks**, **Months** and **Models** tabs use the same layout: KPI cards + table, with a highlighted TOTAL row where it applies.
-
-### Chat commands
-
-Type `/tokens` or `/tokens session` in a session — the report is posted in the chat as a message, with no model turn:
+The **All time**, **All sessions**, **Days**, **Weeks**, **Months** and **Models** tabs use the same layout: KPI cards + table, with a highlighted TOTAL row where it applies.
 
 ## Install
 
@@ -68,29 +64,28 @@ Requirements: OpenCode 2.6.x. Node.js 22.6+ only for running the tests.
 
 ## Usage
 
-### Chat commands
+### `/tokens` slash command
 
-Type in any session:
+Type `/tokens` in any session — it opens the **Tokens** side panel at the matching tab, without sending a chat message or starting a model turn:
 
-| Command | Shows |
+| Command | Opens |
 | --- | --- |
-| `/tokens` | Today · This week · This month · This session · All time |
-| `/tokens session` | This session (+ its subagents), per model, Share % and TOTAL |
-| `/tokens sessions` | Top 15 sessions by cost (+ `other` + TOTAL; subagents rolled in) |
-| `/tokens models` | Models by cost across all sessions (top 10 + `other` + TOTAL, Share %) |
-| `/tokens day` | 14 newest active days (+ `other` + TOTAL) |
-| `/tokens week` | 12 newest active weeks (weeks start Monday, local time) + `other` + TOTAL |
-| `/tokens month` | 12 newest active months + `other` + TOTAL |
-| `/tokens all` | All-time totals |
-| `/tokens help` | Command summary |
-
-Each report is posted in the chat as a message without starting a model turn, and never reaches the model later.
+| `/tokens` | Summary tab: Today · This week · This month · This session · All time |
+| `/tokens all` | All time tab: all-time metric breakdown |
+| `/tokens session` | Session tab: this session (+ its subagents), per model, Share % and TOTAL |
+| `/tokens sessions` | All sessions tab: top 15 sessions by cost (+ `other` + TOTAL; subagents rolled in) |
+| `/tokens models` | Models tab: models by cost across all sessions (top 10 + `other` + TOTAL, Share %) |
+| `/tokens day` | Days tab: 14 newest active days (+ `other` + TOTAL) |
+| `/tokens week` | Weeks tab: 12 newest active weeks (weeks start Monday, local time) + `other` + TOTAL |
+| `/tokens month` | Months tab: 12 newest active months + `other` + TOTAL |
+| `/tokens help` | A command summary toast |
 
 ### Desktop panel
 
-Open it from the command palette → **Tokens: Open usage panel**, or type `/tokens-panel` in a session. Tabs:
+Open it from the command palette → **Tokens: Open usage panel**, or type `/tokens` (for example `/tokens session`) in a session. Tabs:
 
 - **Summary** — today, this week, this month, this session, all time.
+- **All time** — all-time metric breakdown with totals and cached/steps hints.
 - **Session** — the currently open tab's session only (plus its subagents), with one row per model, its cost **Share %** and a **TOTAL** row.
 - **All sessions** — top 15 root sessions by cost, then one `other (N sessions)` row and a **TOTAL** row; subagent sessions are rolled into their parent.
 - **Days / Weeks / Months** — newest 14 days / 12 weeks / 12 months, then an `other (N …)` row for older buckets and a **TOTAL** row.
@@ -130,30 +125,30 @@ OpenCode records `cost: 0` locally for Go models, which is why local tooling usu
 ## Privacy and safety
 
 - Reads `opencode.db` **read-only** (via `bun:sqlite`; `node:sqlite` in Node tests). SQLite extracts only session id, timestamp, model ids, token counts and cost — message content never leaves the database for reports.
-- Session hooks read message parts only to drop this plugin's own report messages and to skip title generation for report-only chats.
+- Session hooks read message parts only to drop legacy report messages left by plugin versions up to 1.0.4; current versions post nothing to sessions.
 - The only outbound request is `GET https://opencode.ai/inference/go/v1/models` (public price list, no credentials).
 - The GUI part declares only `server-rpc` and calls only this plugin's own RPC (`usage-tracker.report`); it has no network, filesystem, or shell access.
 - No dependencies in `package.json`, no install scripts, no telemetry.
-- Files written: `~/.cache/opencode/usage-tracker/go-prices.json` (price cache). Reports are posted into your session inbox when you run `/tokens`; the GUI panel writes nothing.
+- Files written: `~/.cache/opencode/usage-tracker/go-prices.json` (price cache). `/tokens` and the GUI panel write nothing to your sessions.
 
 ## Project layout
 
 ```
-server.js        OpenCode server plugin: /tokens command, RPC, report-stripping hooks
+server.js        OpenCode server plugin: usage-tracker RPC for Desktop, legacy report cleanup hooks
 usage.js         Pure aggregation, OpenCode Go price math, report formatting
 db.js            Read-only opencode.db reader (usage rows + session list)
 pricing.js       Go price catalog loader (network + cache + bundled fallback)
 go-prices.json   Bundled snapshot of the Go price catalog
 gui/plugin.toml  Desktop GUI manifest (contract 1.21, capability server-rpc)
-gui/init.js      Desktop "Tokens" panel and /tokens-panel command
+gui/init.js      Desktop "Tokens" panel and /tokens slash command
 docs/            Screenshots used in this README
-test/            node:test suites (usage, db, pricing)
+test/            node:test suites (usage, db, pricing, gui)
 ```
 
 ## Development
 
 ```powershell
-npm test        # node --test (40 tests)
+npm test        # node --test (43 tests)
 ```
 
 Tests use fixture databases built with `node:sqlite` and run on Node 22.6+. The server plugin itself runs inside OpenCode's Bun runtime and uses `bun:sqlite` when available.
@@ -165,13 +160,13 @@ Tests use fixture databases built with `node:sqlite` and run on Node 22.6+. The 
 - Weeks start Monday in local time. Period boundaries use the local timezone; Go peak multipliers use UTC as specified by the catalog.
 - Long histories never silently disappear: Models shows the top 10 by cost + an `other (N models)` row, All sessions the top 15 by cost + `other (N sessions)`, and Days/Weeks/Months their newest 14/12/12 buckets + `other (N days/weeks/months)`; each ends with a TOTAL row.
 - Models and All sessions sort by cost first, then total tokens (free models naturally fall below paid ones).
-- GUI plugin API is experimental (contract 1.21) and tied to desktop releases; this was tested on OpenCode Desktop 2.6.4/2.6.5.
+- GUI plugin API is experimental (contract 1.21) and tied to desktop releases; this was tested on OpenCode Desktop 2.6.6.
 
 ## Uninstall
 
 1. Delete `~/.config/opencode/plugins/usage-tracker` (or your clone).
 2. Optionally delete `~/.cache/opencode/usage-tracker`.
-3. Restart OpenCode Desktop. Report messages already in old chats stay as ordinary text; the strip hooks are gone.
+3. Restart OpenCode Desktop. Legacy report messages from older plugin versions stay as ordinary text once the hooks are gone.
 
 ## License
 
