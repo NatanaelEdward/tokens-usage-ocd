@@ -19,7 +19,7 @@ registerHooks({
 })
 
 globalThis.task = { defer: (fn) => fn(), spawn: (fn) => fn() }
-const setupGui = (await import("../gui/init.ts")).default
+const setupGui = (await import("../src/gui/init.ts")).default
 
 // Loads the Desktop GUI half with stub host services so the slash command can be driven without Desktop.
 function loadGui(options = {}) {
@@ -135,7 +135,7 @@ test("panel shows the peak-pricing notice returned by the report RPC", async () 
 })
 
 test("server plugin registers no /tokens command and posts nothing to the session", () => {
-  const source = readFileSync(new URL("../server.ts", import.meta.url), "utf8")
+  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8")
   assert.equal(source.includes("ctx.command.transform"), false)
   assert.equal(source.includes("session.prompt"), false)
 })

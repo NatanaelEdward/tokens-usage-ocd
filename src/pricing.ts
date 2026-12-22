@@ -394,7 +394,7 @@ export function trimGoModels(payload: unknown): GoModel[] {
 }
 
 function loadBundledGoPrices(): GoModel[] {
-  const raw: unknown = JSON.parse(readFileSync(new URL("./go-prices.json", import.meta.url), "utf8"))
+  const raw: unknown = JSON.parse(readFileSync(new URL("./data/go-prices.json", import.meta.url), "utf8"))
   return isRecord(raw) && Array.isArray(raw.models) ? toGoModels(raw.models) : []
 }
 

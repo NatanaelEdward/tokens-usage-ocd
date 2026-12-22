@@ -23,7 +23,7 @@ No accounts. No telemetry. No runtime npm dependencies. No daemon, no local port
 - **No polling** — the panel fetches only when you open it, switch tabs, press **Refresh**, or a turn finishes.
 - **0 tokens to view** — `/tokens` opens the Desktop panel at the requested tab; it never posts a message or starts a model turn.
 - **1 public request a day** — `GET https://opencode.ai/inference/go/v1/models` to refresh prices (no key, no user data); falls back to cache and then the bundled snapshot when offline.
-- **One folder** — typed server plugin (`server.ts`, `usage.ts`, `pricing.ts`, `report.ts`, `db.ts`) + Desktop panel (`gui/init.ts`).
+- **One folder** — typed server plugin (`src/index.ts` + `src/` modules) + Desktop panel (`src/gui/init.ts`).
 
 ## Features
 
@@ -135,22 +135,23 @@ OpenCode records `cost: 0` locally for Go models, which is why local tooling usu
 ## Project layout
 
 ```
-server.ts        OpenCode server plugin: RPC registration, legacy report cleanup hooks
-rpc.ts           Typed usage-tracker report RPC contract
-usage.ts         Pure aggregation: usage rows to totals, sessions, models and views
-pricing.ts       Go price catalog loader, price math and peak-hour notice
-report.ts        Report builders, table/card formatting and /tokens view aliases
-legacy.ts        Legacy report markers and model-request cleanup
-format.ts        Compact token count and cost formatting
-guards.ts        Runtime type guards for untrusted data
-db.ts            Read-only opencode.db reader (usage rows + session list)
-bun.d.ts         Minimal Bun sqlite type declarations
-go-prices.json   Bundled snapshot of the Go price catalog
-gui/plugin.toml  Desktop GUI manifest (contract 1.21, capability server-rpc)
-gui/init.ts      Desktop "Tokens" panel and /tokens slash command
-tsconfig.json    Server/shared typecheck config (gui/tsconfig.json for the GUI)
-docs/            Screenshots used in this README
-test/            node:test suites (usage, db, pricing, gui)
+src/index.ts              OpenCode server plugin: RPC registration, legacy report cleanup hooks
+src/rpc.ts                Typed usage-tracker report RPC contract
+src/usage.ts              Pure aggregation: usage rows to totals, sessions, models and views
+src/pricing.ts            Go price catalog loader, price math and peak-hour notice
+src/report.ts             Report builders, table/card formatting and /tokens view aliases
+src/legacy.ts             Legacy report markers and model-request cleanup
+src/format.ts             Compact token count and cost formatting
+src/guards.ts             Runtime type guards for untrusted data
+src/db.ts                 Read-only opencode.db reader (usage rows + session list)
+src/types/bun.d.ts        Minimal Bun sqlite type declarations
+src/data/go-prices.json   Bundled snapshot of the Go price catalog
+src/gui/plugin.toml       Desktop GUI manifest (contract 1.21, capability server-rpc)
+src/gui/init.ts           Desktop "Tokens" panel and /tokens slash command
+src/gui/tsconfig.json     GUI typecheck config
+tsconfig.json             Server/shared typecheck config
+docs/                     Screenshots used in this README
+test/                     node:test suites (usage, db, pricing, gui)
 ```
 
 ## Development
