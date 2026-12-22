@@ -54,10 +54,10 @@ The **All time**, **All sessions**, **Days**, **Weeks**, **Months** and **Models
 ### From GitHub
 
 ```sh
-opencode plugin add 'github:Richie-Z/tokens-usage-ocd#main'
+opencode plugin add 'github:natanael/tokens-usage-ocd#main'
 ```
 
-OpenCode installs the package, adds it to `~/.config/opencode/opencode.json`, and loads its server plugin and Desktop GUI. The `#main` branch follows new commits on startup and every 24 hours; a bare `github:Richie-Z/tokens-usage-ocd` (or a tag/commit) stays pinned to the installed revision. Remove any old local clone from `~/.config/opencode/plugins/usage-tracker` first so the plugin is not loaded twice.
+OpenCode installs the package, adds it to `~/.config/opencode/opencode.json`, and loads its server plugin and Desktop GUI. The `#main` branch follows new commits on startup and every 24 hours; a bare `github:natanael/tokens-usage-ocd` (or a tag/commit) stays pinned to the installed revision. Remove any old local clone from `~/.config/opencode/plugins/usage-tracker` first so the plugin is not loaded twice.
 
 The Desktop asks you to approve the GUI part once (capability `server-rpc` — used only to fetch this plugin's own report); approve it in **Settings → Extensions → Plugins** if no prompt appears. Approval is tied to a hash of the GUI files, so editing them asks again.
 
@@ -66,10 +66,10 @@ The Desktop asks you to approve the GUI part once (capability `server-rpc` — u
 The plugin is also a local plugin folder discovered automatically by OpenCode.
 
 ```powershell
-git clone https://github.com/Richie-Z/tokens-usage-ocd "$env:USERPROFILE\.config\opencode\plugins\usage-tracker"
+git clone https://github.com/natanael/tokens-usage-ocd "$env:USERPROFILE\.config\opencode\plugins\usage-tracker"
 ```
 
-(macOS / Linux: `git clone https://github.com/Richie-Z/tokens-usage-ocd ~/.config/opencode/plugins/usage-tracker`)
+(macOS / Linux: `git clone https://github.com/natanael/tokens-usage-ocd ~/.config/opencode/plugins/usage-tracker`)
 
 Or copy this folder to `~/.config/opencode/plugins/usage-tracker`.
 
