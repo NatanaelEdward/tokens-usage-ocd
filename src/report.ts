@@ -21,6 +21,7 @@ const MAX_SESSIONS = 15
 const MAX_TITLE = 28
 const MAX_MODEL = 26
 const MAX_MODELS = 10
+const COST_COLUMN = 7
 
 const NOTE =
   "Total includes cache reads and writes. Cost = OpenCode Go list price (peak hours and context tiers included) for opencode-go models; otherwise OpenCode's recorded cost."
@@ -37,11 +38,20 @@ export interface ReportRow {
   readonly cells: string[]
   readonly accent?: boolean
   readonly muted?: boolean
+  readonly sort?: (string | number)[]
+}
+
+export interface ReportSort {
+  readonly column: number
+  readonly dir: "asc" | "desc"
 }
 
 export interface ReportTable {
   readonly columns: ReportColumn[]
   readonly rows: ReportRow[]
+  readonly dataRows?: ReportRow[]
+  readonly totalRow?: ReportRow
+  readonly defaultSort?: ReportSort
 }
 
 export interface ReportCard {
@@ -85,6 +95,10 @@ function numericCells(t: TokenTotals): string[] {
     String(t.requests),
     formatCost(t.cost),
   ]
+}
+
+function numericSort(t: TokenTotals): (string | number)[] {
+  return [t.total, t.input, t.output, t.reasoning, t.cacheRead + t.cacheWrite, t.requests, t.cost]
 }
 
 function sumTotals(list: readonly TokenTotals[]): TokenTotals {
@@ -143,6 +157,10 @@ function metricRows(t: TokenTotals): [string, string][] {
   ]
 }
 
+function metricSortValues(t: TokenTotals): number[] {
+  return [t.requests, t.total, t.input, t.output, t.reasoning, t.cacheRead, t.cacheWrite, t.cost]
+}
+
 function stepWord(n: number): string {
   return `${n} ${n === 1 ? "step" : "steps"}`
 }
@@ -178,7 +196,13 @@ function tableReport(
   title: string,
   columns: ReportColumn[],
   rows: ReportRow[],
-  extra: { readonly cards?: ReportCard[]; readonly heading?: string } = {},
+  extra: {
+    readonly cards?: ReportCard[]
+    readonly heading?: string
+    readonly dataRows?: ReportRow[]
+    readonly totalRow?: ReportRow
+    readonly defaultSort?: ReportSort
+  } = {},
 ): Report {
   const tableLines = renderTable(columns, rows)
   const lines = extra.heading ? [extra.heading, "", ...tableLines, "", NOTE] : [...tableLines, "", NOTE]
@@ -187,7 +211,13 @@ function tableReport(
     lines,
     ...(extra.cards !== undefined ? { cards: extra.cards } : {}),
     ...(extra.heading !== undefined ? { heading: extra.heading } : {}),
-    table: { columns, rows },
+    table: {
+      columns,
+      rows,
+      ...(extra.dataRows !== undefined ? { dataRows: extra.dataRows } : {}),
+      ...(extra.totalRow !== undefined ? { totalRow: extra.totalRow } : {}),
+      ...(extra.defaultSort !== undefined ? { defaultSort: extra.defaultSort } : {}),
+    },
     notes: [NOTE],
   }
 }
@@ -205,6 +235,10 @@ function buildPeriodReport(view: PeriodView, views: UsageViews): Report {
   const grouped: GroupedTotals[] = views[view]
   if (grouped.length === 0) return { title: spec.title, lines: ["No token usage recorded yet."] }
   const columns = makeColumns(spec.label, true)
+  const dataRows: ReportRow[] = grouped.map((row) => ({
+    cells: [row.key, ...numericCells(row.totals)],
+    sort: [row.key, ...numericSort(row.totals)],
+  }))
   const rows: ReportRow[] = grouped.slice(0, spec.max).map((row) => ({
     cells: [row.key, ...numericCells(row.totals)],
   }))
@@ -215,8 +249,13 @@ function buildPeriodReport(view: PeriodView, views: UsageViews): Report {
       muted: true,
     })
   }
-  rows.push({ cells: ["TOTAL", ...numericCells(views.all)], accent: true })
-  return tableReport(spec.title, columns, rows)
+  const totalRow: ReportRow = { cells: ["TOTAL", ...numericCells(views.all)], accent: true }
+  rows.push(totalRow)
+  return tableReport(spec.title, columns, rows, {
+    dataRows,
+    totalRow,
+    defaultSort: { column: 0, dir: "desc" },
+  })
 }
 
 function buildSessionReport(
@@ -235,6 +274,17 @@ function buildSessionReport(
   const models = modelTotals(entries.filter((e) => ids.has(e.sessionID)))
   const shared = sharedModelIds(models)
   const columns = makeColumns("Model", true, true)
+  const dataRows: ReportRow[] = models.map((row) => {
+    const label = modelLabel(row.providerID, row.modelID, shared)
+    return {
+      cells: [
+        truncate(label, MAX_MODEL),
+        ...numericCells(row.totals),
+        shareText(row.totals.cost, t.cost),
+      ],
+      sort: [label, ...numericSort(row.totals), row.totals.cost],
+    }
+  })
   const rows: ReportRow[] = models.map((row) => ({
     cells: [
       truncate(modelLabel(row.providerID, row.modelID, shared), MAX_MODEL),
@@ -242,10 +292,14 @@ function buildSessionReport(
       shareText(row.totals.cost, t.cost),
     ],
   }))
-  rows.push({ cells: ["TOTAL", ...numericCells(t), shareText(t.cost, t.cost)], accent: true })
+  const totalRow: ReportRow = { cells: ["TOTAL", ...numericCells(t), shareText(t.cost, t.cost)], accent: true }
+  rows.push(totalRow)
   return tableReport(title, columns, rows, {
     cards: cardsForTotals(t, `${modelWord(models.length)} · list price`),
     heading,
+    dataRows,
+    totalRow,
+    defaultSort: { column: COST_COLUMN, dir: "desc" },
   })
 }
 
@@ -254,6 +308,14 @@ function buildSessionsReport(views: UsageViews): Report {
   if (views.sessions.length === 0) return { title, lines: ["No token usage recorded yet."] }
   const totalCost = views.all.cost
   const columns = makeColumns("Session", false, true)
+  const dataRows: ReportRow[] = views.sessions.map((session) => ({
+    cells: [
+      truncate(session.title, MAX_TITLE),
+      ...numericCells(session.totals),
+      shareText(session.totals.cost, totalCost),
+    ],
+    sort: [session.title, ...numericSort(session.totals), session.totals.cost],
+  }))
   const rows: ReportRow[] = views.sessions.slice(0, MAX_SESSIONS).map((session) => ({
     cells: [
       truncate(session.title, MAX_TITLE),
@@ -273,16 +335,22 @@ function buildSessionsReport(views: UsageViews): Report {
       muted: true,
     })
   }
-  rows.push({
+  const totalRow: ReportRow = {
     cells: ["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)],
     accent: true,
-  })
+  }
+  rows.push(totalRow)
   const cards: ReportCard[] = [
     { label: "Sessions", value: String(views.sessions.length), hint: "root sessions" },
     { label: "Total tokens", value: formatCount(views.all.total), hint: `${formatCount(views.all.cacheRead + views.all.cacheWrite)} cached` },
     { label: "Cost", value: formatCost(views.all.cost), hint: stepWord(views.all.requests) },
   ]
-  return tableReport(title, columns, rows, { cards })
+  return tableReport(title, columns, rows, {
+    cards,
+    dataRows,
+    totalRow,
+    defaultSort: { column: COST_COLUMN, dir: "desc" },
+  })
 }
 
 function buildModelsReport(entries: readonly UsageEntry[], views: UsageViews): Report {
@@ -291,8 +359,13 @@ function buildModelsReport(entries: readonly UsageEntry[], views: UsageViews): R
   if (all.length === 0) return { title, lines: ["No token usage recorded yet."] }
   const totalCost = views.all.cost
   const shared = sharedModelIds(all)
-  const labelOf = (row: ModelTotalsRow) => truncate(modelLabel(row.providerID, row.modelID, shared), MAX_MODEL)
+  const fullLabelOf = (row: ModelTotalsRow) => modelLabel(row.providerID, row.modelID, shared)
+  const labelOf = (row: ModelTotalsRow) => truncate(fullLabelOf(row), MAX_MODEL)
   const columns = makeColumns("Model", true, true)
+  const dataRows: ReportRow[] = all.map((row) => ({
+    cells: [labelOf(row), ...numericCells(row.totals), shareText(row.totals.cost, totalCost)],
+    sort: [fullLabelOf(row), ...numericSort(row.totals), row.totals.cost],
+  }))
   const rows: ReportRow[] = all.slice(0, MAX_MODELS).map((row) => ({
     cells: [labelOf(row), ...numericCells(row.totals), shareText(row.totals.cost, totalCost)],
   }))
@@ -308,12 +381,16 @@ function buildModelsReport(entries: readonly UsageEntry[], views: UsageViews): R
       muted: true,
     })
   }
-  rows.push({
+  const totalRow: ReportRow = {
     cells: ["TOTAL", ...numericCells(views.all), shareText(views.all.cost, views.all.cost)],
     accent: true,
-  })
+  }
+  rows.push(totalRow)
   return tableReport(title, columns, rows, {
     cards: cardsForTotals(views.all, `${modelWord(all.length)} · Go + recorded`),
+    dataRows,
+    totalRow,
+    defaultSort: { column: COST_COLUMN, dir: "desc" },
   })
 }
 
@@ -322,22 +399,33 @@ function buildAllReport(views: UsageViews): Report {
     { title: "Metric", align: "left", mono: false },
     { title: "Value", align: "right", mono: true },
   ]
-  const rows: ReportRow[] = metricRows(views.all).map(([label, value]) => ({ cells: [label, value] }))
+  const rawValues = metricSortValues(views.all)
+  const dataRows: ReportRow[] = metricRows(views.all).map(([label, value], index) => ({
+    cells: [label, value],
+    sort: [label, rawValues[index]],
+  }))
+  const rows: ReportRow[] = dataRows.map((row) => ({ cells: row.cells }))
   return tableReport("Token usage (all time)", columns, rows, {
     cards: cardsForTotals(views.all, "Go + recorded"),
+    dataRows,
   })
 }
 
 function buildSummaryReport(views: UsageViews): Report {
   const columns = makeColumns("Period", true)
-  const rows: ReportRow[] = [
-    { cells: ["Today", ...numericCells(views.today)] },
-    { cells: ["This week", ...numericCells(views.week)] },
-    { cells: ["This month", ...numericCells(views.month)] },
-    { cells: ["This session", ...numericCells(views.session)] },
-    { cells: ["All time", ...numericCells(views.all)] },
+  const periods: [string, TokenTotals][] = [
+    ["Today", views.today],
+    ["This week", views.week],
+    ["This month", views.month],
+    ["This session", views.session],
+    ["All time", views.all],
   ]
-  return tableReport("Token usage (all requests)", columns, rows, { cards: summaryCards(views) })
+  const dataRows: ReportRow[] = periods.map(([label, t]) => ({
+    cells: [label, ...numericCells(t)],
+    sort: [label, ...numericSort(t)],
+  }))
+  const rows: ReportRow[] = dataRows.map((row) => ({ cells: row.cells }))
+  return tableReport("Token usage (all requests)", columns, rows, { cards: summaryCards(views), dataRows })
 }
 
 /** Builds a report for one view: summary | days | weeks | months | session | sessions | models | all. */

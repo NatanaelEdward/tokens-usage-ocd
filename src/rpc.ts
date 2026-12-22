@@ -66,10 +66,54 @@ export const UsageTrackerRpc = Rpc.define({
                     cells: { type: "array", items: { type: "string" } },
                     accent: { type: "boolean" },
                     muted: { type: "boolean" },
+                    sort: {
+                      type: "array",
+                      items: { anyOf: [{ type: "string" }, { type: "number" }] },
+                    },
                   },
                   required: ["cells"],
                   additionalProperties: false,
                 },
+              },
+              dataRows: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    cells: { type: "array", items: { type: "string" } },
+                    accent: { type: "boolean" },
+                    muted: { type: "boolean" },
+                    sort: {
+                      type: "array",
+                      items: { anyOf: [{ type: "string" }, { type: "number" }] },
+                    },
+                  },
+                  required: ["cells"],
+                  additionalProperties: false,
+                },
+              },
+              totalRow: {
+                type: "object",
+                properties: {
+                  cells: { type: "array", items: { type: "string" } },
+                  accent: { type: "boolean" },
+                  muted: { type: "boolean" },
+                  sort: {
+                    type: "array",
+                    items: { anyOf: [{ type: "string" }, { type: "number" }] },
+                  },
+                },
+                required: ["cells"],
+                additionalProperties: false,
+              },
+              defaultSort: {
+                type: "object",
+                properties: {
+                  column: { type: "number" },
+                  dir: { type: "string", enum: ["asc", "desc"] },
+                },
+                required: ["column", "dir"],
+                additionalProperties: false,
               },
             },
             required: ["columns", "rows"],
