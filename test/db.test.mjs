@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { loadUsageData, opencodeDbPath } from "../db.js"
+import { loadUsageData, opencodeDbPath } from "../db.ts"
 
 test("opencodeDbPath honors OPENCODE_DB and otherwise uses ~/.local/share/opencode/opencode.db", () => {
   assert.equal(opencodeDbPath({ OPENCODE_DB: "C:/tmp/custom.db" }), "C:/tmp/custom.db")

@@ -1,15 +1,30 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import vm from "node:vm"
+import { registerHooks } from "node:module"
+
+const pluginStub = "export default { defineWindow: (setup) => setup }"
+const uiStub = "export default new Proxy({}, { get: (_, kind) => (a, b) => ({ kind: String(kind), a, b }) })"
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@opencode/plugin") {
+      return { url: "data:text/javascript," + encodeURIComponent(pluginStub), shortCircuit: true }
+    }
+    if (specifier === "@opencode/ui") {
+      return { url: "data:text/javascript," + encodeURIComponent(uiStub), shortCircuit: true }
+    }
+    return nextResolve(specifier, context)
+  },
+})
+
+globalThis.task = { defer: (fn) => fn(), spawn: (fn) => fn() }
+const setupGui = (await import("../gui/init.ts")).default
 
 // Loads the Desktop GUI half with stub host services so the slash command can be driven without Desktop.
 function loadGui(options = {}) {
-  const source = readFileSync(new URL("../gui/init.js", import.meta.url), "utf8")
   const calls = { rpc: [], opened: [], toasts: [], commands: [], panels: [] }
-  let panel = null
   const reportOutput = options.report ?? { title: "Token usage", lines: ["ok"] }
-
   const services = {
     Server: {
       RpcAsync: (rpcId, method, input) => {
@@ -32,26 +47,13 @@ function loadGui(options = {}) {
       Error: (title, description) => calls.toasts.push({ title, description, variant: "error" }),
     },
   }
-
-  const ui = new Proxy({}, { get: (_, kind) => (a, b) => ({ kind: String(kind), a, b }) })
-  const plugin = { defineWindow: (setup) => setup }
-  const module = { exports: {} }
-  const task = { defer: (fn) => fn(), spawn: (fn) => fn() }
-  const sandbox = {
-    require: (name) => (name === "@opencode/plugin" ? plugin : ui),
-    module,
-    task,
-    console,
-  }
-  vm.runInNewContext(source, sandbox, { filename: "gui/init.js" })
-  module.exports({
+  setupGui({
     CreateSignal: () => ({ Fire: () => {}, Version: () => 0 }),
     GetService: (name) => services[name],
     AddPanel: (spec) => calls.panels.push(spec),
     AddCommand: (spec) => calls.commands.push(spec),
   })
-  panel = calls.panels[0]
-  return { calls, panel }
+  return { calls, panel: calls.panels[0] }
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
@@ -133,7 +135,7 @@ test("panel shows the peak-pricing notice returned by the report RPC", async () 
 })
 
 test("server plugin registers no /tokens command and posts nothing to the session", () => {
-  const source = readFileSync(new URL("../server.js", import.meta.url), "utf8")
+  const source = readFileSync(new URL("../server.ts", import.meta.url), "utf8")
   assert.equal(source.includes("ctx.command.transform"), false)
   assert.equal(source.includes("session.prompt"), false)
 })

@@ -6,20 +6,33 @@
   "description": "OpenCode plugin: real token usage and OpenCode Go cost per session, day, week and month, with a Desktop panel and /tokens commands.",
   "license": "MIT",
   "exports": {
-    ".": "./server.js",
+    ".": "./server.ts",
     "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
-    "server.js",
-    "usage.js",
-    "db.js",
-    "pricing.js",
+    "server.ts",
+    "rpc.ts",
+    "usage.ts",
+    "pricing.ts",
+    "report.ts",
+    "legacy.ts",
+    "format.ts",
+    "guards.ts",
+    "bun.d.ts",
+    "db.ts",
     "go-prices.json",
+    "tsconfig.json",
     "gui",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json && tsc -p gui/tsconfig.json"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   }
 }

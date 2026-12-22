@@ -7,7 +7,7 @@
 
 **A lightweight [OpenCode](https://opencode.ai) plugin that shows what you actually spend — real token usage and accurate OpenCode Go cost, per session, day, week and month.**
 
-No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no polling. Just a small local plugin with a Desktop panel and `/tokens` slash command.
+No accounts. No telemetry. No runtime npm dependencies. No daemon, no local ports, no polling. Just a small local plugin with a Desktop panel and `/tokens` slash command.
 
 > "Real" means every request — input, output, reasoning, cache read/write, and compaction requests — **not** the context-window snapshot. Cost is priced per request from OpenCode Go's official public price catalog, including peak-hour multipliers and context-size tiers.
 
@@ -17,13 +17,13 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 
 ## Why lightweight by design
 
-- **0 dependencies** — no npm packages; plain JavaScript.
-- **~69 KB total** — ~62 KB of code (7 small files, no build step) plus a 7 KB bundled price snapshot.
+- **0 runtime dependencies** — plain TypeScript run directly by OpenCode (type stripping, no build step); dev-only typechecker packages are not loaded at runtime.
+- **~82 KB total** — ~75 KB of TypeScript source and config (12 small files) plus a 7 KB bundled price snapshot.
 - **Read-only** — one SQLite query against `opencode.db` per report; nothing in OpenCode is modified, no background service, no HTTP port. SQLite extracts only the fields needed (model, tokens, cost, timestamp) in one pass, and the result is cached in memory until the database files change (~30 ms repeat views on a 16k-step DB).
 - **No polling** — the panel fetches only when you open it, switch tabs, press **Refresh**, or a turn finishes.
 - **0 tokens to view** — `/tokens` opens the Desktop panel at the requested tab; it never posts a message or starts a model turn.
 - **1 public request a day** — `GET https://opencode.ai/inference/go/v1/models` to refresh prices (no key, no user data); falls back to cache and then the bundled snapshot when offline.
-- **One folder** — server plugin (`server.js`, `usage.js`, `db.js`, `pricing.js`) + Desktop panel (`gui/`).
+- **One folder** — typed server plugin (`server.ts`, `usage.ts`, `pricing.ts`, `report.ts`, `db.ts`) + Desktop panel (`gui/init.ts`).
 
 ## Features
 
@@ -61,7 +61,7 @@ git clone https://github.com/NatanaelEdward/tokens-usage-ocd "$env:USERPROFILE\.
 
 Or copy this folder to `~/.config/opencode/plugins/usage-tracker`. Restart OpenCode Desktop. The Desktop asks you to approve the GUI part once (capability `server-rpc` — used only to fetch this plugin's own report); approve it in **Settings → Extensions → Plugins** if no prompt appears. Approval is tied to a hash of the GUI files, so editing them asks again.
 
-Requirements: OpenCode 2.6.x. Node.js 22.6+ only for running the tests.
+Requirements: OpenCode 2.6.x. Node.js 22.18+ only for running the tests.
 
 ## Usage
 
@@ -129,19 +129,26 @@ OpenCode records `cost: 0` locally for Go models, which is why local tooling usu
 - Session hooks read message parts only to drop legacy report messages left by plugin versions up to 1.0.4; current versions post nothing to sessions.
 - The only outbound request is `GET https://opencode.ai/inference/go/v1/models` (public price list, no credentials).
 - The GUI part declares only `server-rpc` and calls only this plugin's own RPC (`usage-tracker.report`); it has no network, filesystem, or shell access.
-- No dependencies in `package.json`, no install scripts, no telemetry.
+- No runtime dependencies in `package.json`, no install scripts, no telemetry. Dev dependencies are only for `npm run typecheck` and never loaded by the plugin.
 - Files written: `~/.cache/opencode/usage-tracker/go-prices.json` (price cache). `/tokens` and the GUI panel write nothing to your sessions.
 
 ## Project layout
 
 ```
-server.js        OpenCode server plugin: usage-tracker RPC for Desktop, legacy report cleanup hooks
-usage.js         Pure aggregation, OpenCode Go price math, report formatting
-db.js            Read-only opencode.db reader (usage rows + session list)
-pricing.js       Go price catalog loader (network + cache + bundled fallback)
+server.ts        OpenCode server plugin: RPC registration, legacy report cleanup hooks
+rpc.ts           Typed usage-tracker report RPC contract
+usage.ts         Pure aggregation: usage rows to totals, sessions, models and views
+pricing.ts       Go price catalog loader, price math and peak-hour notice
+report.ts        Report builders, table/card formatting and /tokens view aliases
+legacy.ts        Legacy report markers and model-request cleanup
+format.ts        Compact token count and cost formatting
+guards.ts        Runtime type guards for untrusted data
+db.ts            Read-only opencode.db reader (usage rows + session list)
+bun.d.ts         Minimal Bun sqlite type declarations
 go-prices.json   Bundled snapshot of the Go price catalog
 gui/plugin.toml  Desktop GUI manifest (contract 1.21, capability server-rpc)
-gui/init.js      Desktop "Tokens" panel and /tokens slash command
+gui/init.ts      Desktop "Tokens" panel and /tokens slash command
+tsconfig.json    Server/shared typecheck config (gui/tsconfig.json for the GUI)
 docs/            Screenshots used in this README
 test/            node:test suites (usage, db, pricing, gui)
 ```
@@ -150,9 +157,11 @@ test/            node:test suites (usage, db, pricing, gui)
 
 ```powershell
 npm test        # node --test (46 tests)
+npm install     # dev dependencies for typechecking only
+npm run typecheck
 ```
 
-Tests use fixture databases built with `node:sqlite` and run on Node 22.6+. The server plugin itself runs inside OpenCode's Bun runtime and uses `bun:sqlite` when available.
+Tests use fixture databases built with `node:sqlite` and run on Node 22.18+ (TypeScript type stripping is built in). The server plugin runs inside OpenCode's Bun runtime and uses `bun:sqlite` when available; the Desktop GUI is loaded from TypeScript directly by OpenCode Desktop. There is no build step.
 
 ## Limitations
 

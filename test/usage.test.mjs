@@ -12,20 +12,18 @@ import {
   monthKey,
   sessionTotals,
   buildViews,
-  buildReport,
-  formatReportText,
-  formatCount,
-  formatCost,
-  viewForArgs,
-  HELP_TEXT,
+  modelTotals,
+  modelLabel,
+} from "../usage.ts"
+import { buildReport, formatReportText, viewForArgs, HELP_TEXT } from "../report.ts"
+import { formatCount, formatCost } from "../format.ts"
+import {
   wrapReportMessage,
   containsReport,
   stripReports,
   REPORT_METADATA_KEY,
   withoutReportMessages,
-  modelTotals,
-  modelLabel,
-} from "../usage.js"
+} from "../legacy.ts"
 
 // Local-time helper so tests do not depend on the machine timezone.
 const local = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min, 0, 0).getTime()
