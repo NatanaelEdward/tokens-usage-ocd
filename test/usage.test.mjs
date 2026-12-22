@@ -12,20 +12,18 @@ import {
   monthKey,
   sessionTotals,
   buildViews,
-  buildReport,
-  formatReportText,
-  formatCount,
-  formatCost,
-  viewForArgs,
-  HELP_TEXT,
+  modelTotals,
+  modelLabel,
+} from "../src/usage.ts"
+import { buildReport, formatReportText, viewForArgs, HELP_TEXT } from "../src/report.ts"
+import { formatCount, formatCost } from "../src/format.ts"
+import {
   wrapReportMessage,
   containsReport,
   stripReports,
   REPORT_METADATA_KEY,
   withoutReportMessages,
-  modelTotals,
-  modelLabel,
-} from "../usage.js"
+} from "../src/legacy.ts"
 
 // Local-time helper so tests do not depend on the machine timezone.
 const local = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min, 0, 0).getTime()
@@ -551,6 +549,102 @@ test("sessions report lists root sessions by total, newest usage first, capped a
   assert.equal(report.table.columns[0].mono, false) // session titles in the UI font
   assert.equal(report.table.rows[15].muted, true)
   assert.equal(report.table.rows[16].accent, true)
+})
+
+test("report tables expose every period row with raw sort keys and a pinned total", () => {
+  const now = local(2026, 1, 16, 18)
+  const rows = []
+  for (let i = 1; i <= 16; i++) {
+    rows.push({
+      session_id: "s",
+      time_created: local(2026, 1, i),
+      data: JSON.stringify({ tokens: { input: i * 100 }, cost: i }),
+    })
+  }
+  const report = buildReport("days", { entries: parseRows(rows), sessions: [], sessionID: "s", now })
+  assert.equal(report.table.rows.length, 16)
+  assert.equal(report.table.rows[14].cells[0], "other (2 days)")
+  assert.equal(report.table.rows[15].cells[0], "TOTAL")
+  assert.equal(report.table.rows[15].accent, true)
+  assert.equal(report.table.dataRows.length, 16)
+  assert.equal(report.table.totalRow.cells[0], "TOTAL")
+  assert.equal(report.table.totalRow.accent, true)
+  assert.deepEqual(report.table.defaultSort, { column: 0, dir: "desc" })
+  assert.ok(report.table.dataRows.every((r) => Array.isArray(r.sort) && r.sort.length === report.table.columns.length))
+  assert.equal(report.table.dataRows[0].sort[0], "2026-01-16")
+  assert.equal(report.table.dataRows[0].sort[1], 1600)
+  assert.equal(report.table.dataRows[0].sort[7], 16)
+})
+
+test("model and session reports expose all rows with cost-descending default sort", () => {
+  const now = local(2026, 12, 20, 18)
+  const modelRows = []
+  for (let i = 1; i <= 12; i++) {
+    modelRows.push({
+      session_id: `s${i}`,
+      time_created: now,
+      data: JSON.stringify({
+        model: { providerID: "opencode-go", id: `model-${String(i).padStart(2, "0")}` },
+        tokens: { input: i * 100 },
+        cost: i,
+      }),
+    })
+  }
+  const modelEntries = parseRows(modelRows)
+  const models = buildReport("models", { entries: modelEntries, sessions: [], sessionID: "s1", now })
+  assert.equal(models.table.dataRows.length, 12)
+  assert.ok(!models.table.dataRows.some((r) => r.cells[0].startsWith("other")))
+  assert.equal(models.table.totalRow.cells[0], "TOTAL")
+  assert.equal(models.table.totalRow.accent, true)
+  assert.deepEqual(models.table.defaultSort, { column: 7, dir: "desc" })
+  assert.ok(models.table.dataRows.every((r) => r.sort.length === 9))
+  assert.equal(models.table.dataRows[0].sort[0], "model-12")
+  assert.equal(models.table.dataRows[0].sort[7], 12)
+  assert.equal(models.table.dataRows[0].sort[8], 12)
+  assert.equal(typeof models.table.dataRows[1].sort[7], "number")
+
+  const longTitle = "A very long session title that exceeds the thirty character display limit"
+  const sessions = modelRows.map((r, i) => ({ id: r.session_id, title: i === 11 ? longTitle : `Chat ${i + 1}`, parent_id: null }))
+  const sessionsReport = buildReport("sessions", { entries: modelEntries, sessions, sessionID: "s1", now })
+  assert.equal(sessionsReport.table.dataRows.length, 12)
+  assert.equal(sessionsReport.table.totalRow.cells[0], "TOTAL")
+  assert.deepEqual(sessionsReport.table.defaultSort, { column: 7, dir: "desc" })
+  assert.equal(sessionsReport.table.dataRows[0].sort[0], longTitle)
+  assert.ok(sessionsReport.table.dataRows[0].cells[0].endsWith("…"))
+
+  const sessionReport = buildReport("session", { entries: modelEntries, sessions, sessionID: "s1", now })
+  assert.equal(sessionReport.table.dataRows.length, 1)
+  assert.equal(sessionReport.table.totalRow.cells[0], "TOTAL")
+  assert.deepEqual(sessionReport.table.defaultSort, { column: 7, dir: "desc" })
+  assert.ok(sessionReport.table.dataRows.every((r) => r.sort.length === 9))
+
+  const weeks = buildReport("weeks", { entries: modelEntries, sessions, sessionID: "s1", now })
+  assert.equal(weeks.table.dataRows.length, 1)
+  assert.equal(weeks.table.totalRow.cells[0], "TOTAL")
+  assert.deepEqual(weeks.table.defaultSort, { column: 0, dir: "desc" })
+  const months = buildReport("months", { entries: modelEntries, sessions, sessionID: "s1", now })
+  assert.equal(months.table.dataRows.length, 1)
+  assert.equal(months.table.totalRow.cells[0], "TOTAL")
+  assert.deepEqual(months.table.defaultSort, { column: 0, dir: "desc" })
+})
+
+test("summary and all-time reports expose sortable data rows without a total row", () => {
+  const now = local(2026, 12, 20, 18)
+  const entries = parseRows([row("s", now, { input: 1000, output: 100 }, { cost: 0.25 })])
+  const summary = buildReport("summary", { entries, sessions: [], sessionID: "s", now })
+  assert.equal(summary.table.dataRows.length, 5)
+  assert.equal(summary.table.totalRow, undefined)
+  assert.equal(summary.table.defaultSort, undefined)
+  assert.deepEqual(summary.table.dataRows[0].sort, ["Today", 1100, 1000, 100, 0, 0, 1, 0.25])
+  assert.deepEqual(summary.table.dataRows[4].sort, ["All time", 1100, 1000, 100, 0, 0, 1, 0.25])
+
+  const all = buildReport("all", { entries, sessions: [], sessionID: "s", now })
+  assert.equal(all.table.dataRows.length, 8)
+  assert.equal(all.table.totalRow, undefined)
+  assert.equal(all.table.defaultSort, undefined)
+  assert.deepEqual(all.table.dataRows[0].sort, ["Steps", 1])
+  assert.deepEqual(all.table.dataRows[1].sort, ["Total", 1100])
+  assert.deepEqual(all.table.dataRows[7].sort, ["Cost", 0.25])
 })
 
 test("reports handle no usage without throwing", () => {

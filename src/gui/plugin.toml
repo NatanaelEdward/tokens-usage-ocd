@@ -3,5 +3,5 @@ name = "Tokens Usage OCD"
 version = "1.0.0"
 contract = "1.21"
 description = "Real token usage and OpenCode Go cost per session, day, week and month."
-entry = "init.js"
+entry = "init.ts"
 capabilities = ["server-rpc"]

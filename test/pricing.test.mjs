@@ -10,8 +10,10 @@ import {
   BUNDLED_GO_PRICES,
   GO_MODELS_URL,
   goPricesCachePath,
-} from "../pricing.js"
-import { parseRows, formatCost, peakPricingNotice } from "../usage.js"
+  peakPricingNotice,
+} from "../src/pricing.ts"
+import { parseRows } from "../src/usage.ts"
+import { formatCost } from "../src/format.ts"
 
 const deepseek = BUNDLED_GO_PRICES.find((m) => m.id === "deepseek-v4.1-flash")
 const luna = BUNDLED_GO_PRICES.find((m) => m.id === "gpt-6-luna")
