@@ -123,6 +123,159 @@ export function goPriceFor(model, usage, at) {
   return (amount * factor) / 1e6
 }
 
+function mergeRanges(ranges) {
+  const sorted = ranges.map(([start, end]) => [start, end]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const out = []
+  for (const [start, end] of sorted) {
+    const last = out[out.length - 1]
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end)
+    else out.push([start, end])
+  }
+  return out
+}
+
+function intersectRanges(a, b) {
+  const out = []
+  for (const [s1, e1] of a) {
+    for (const [s2, e2] of b) {
+      const start = Math.max(s1, s2)
+      const end = Math.min(e1, e2)
+      if (start < end) out.push([start, end])
+    }
+  }
+  return mergeRanges(out)
+}
+
+/** Minutes-of-day ranges matched by a time-only pricing `when` clause, or null when unsupported. */
+function hourRanges(node) {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return null
+  const keys = Object.keys(node)
+  if (keys.length === 0) return [[0, 1440]]
+  if (keys.some((key) => !["utc_hours", "all", "any"].includes(key))) return null
+  if (keys.includes("any")) {
+    if (!Array.isArray(node.any)) return null
+    let out = []
+    for (const sub of node.any) {
+      const ranges = hourRanges(sub)
+      if (!ranges) return null
+      out = mergeRanges([...out, ...ranges])
+    }
+    return out
+  }
+  if (keys.includes("all")) {
+    if (!Array.isArray(node.all)) return null
+    let acc = [[0, 1440]]
+    for (const sub of node.all) {
+      const ranges = hourRanges(sub)
+      if (!ranges) return null
+      acc = intersectRanges(acc, ranges)
+    }
+    return acc
+  }
+  const h = node.utc_hours
+  if (!h || typeof h !== "object") return null
+  let start = 0
+  let end = 1440
+  for (const [key, adjust] of [["gte", 0], ["gt", 1], ["lt", 0], ["lte", 1]]) {
+    if (h[key] === undefined) continue
+    const value = utcMinutes(h[key])
+    if (!Number.isFinite(value)) return null
+    if (key === "gte" || key === "gt") start = Math.max(start, value + adjust)
+    else end = Math.min(end, value + adjust)
+  }
+  return start < end ? [[start, end]] : []
+}
+
+function multiplierWindows(multipliers) {
+  const out = []
+  for (const mul of Array.isArray(multipliers) ? multipliers : []) {
+    const factor = num(mul?.factor)
+    const when = mul?.when
+    if (!factor || factor <= 1 || !when || typeof when !== "object") continue
+    if (Object.keys(when).some((key) => !["utc_days", "utc_hours", "all", "any"].includes(key))) continue
+    let days = [0, 1, 2, 3, 4, 5, 6]
+    if (when.utc_days !== undefined) {
+      if (!Array.isArray(when.utc_days?.in) || when.utc_days.in.length === 0) continue
+      days = []
+      for (let i = 0; i < 7; i += 1) if (when.utc_days.in.includes(UTC_DAYS[i])) days.push(i)
+      if (days.length === 0) continue
+    }
+    const rest = { ...when }
+    delete rest.utc_days
+    const ranges = hourRanges(rest)
+    if (!ranges || ranges.length === 0) continue
+    out.push({ days, ranges, factor })
+  }
+  return out
+}
+
+const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+function formatUtcMinutes(total) {
+  return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`
+}
+
+function formatDays(days) {
+  const sorted = [...new Set(days)].sort((a, b) => a - b)
+  if (sorted.length === 7) return "Every day"
+  const parts = []
+  for (let i = 0; i < sorted.length; ) {
+    let j = i
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j += 1
+    parts.push(j > i ? `${DAY_SHORT[sorted[i]]}–${DAY_SHORT[sorted[j]]}` : DAY_SHORT[sorted[i]])
+    i = j + 1
+  }
+  return parts.join(", ")
+}
+
+/** Panel notice for Go peak-hour pricing, derived from the catalog multipliers. Returns null when none apply. */
+export function peakPricingNotice(models, at = Date.now()) {
+  const when = new Date(at)
+  const ctx = { day: UTC_DAYS[when.getUTCDay()], minutes: when.getUTCHours() * 60 + when.getUTCMinutes(), context: 0 }
+  const groups = new Map()
+  const factors = new Set()
+  let affected = 0
+  let allDeepseek = true
+  for (const model of Array.isArray(models) ? models : []) {
+    const multipliers = Array.isArray(model?.cost?.multipliers) ? model.cost.multipliers : []
+    const windows = multiplierWindows(multipliers)
+    if (windows.length === 0) continue
+    affected += 1
+    const label = `${model?.name ?? ""} ${model?.id ?? ""}`.toLowerCase()
+    allDeepseek = allDeepseek && label.includes("deepseek")
+    const active = multipliers.some((mul) => (num(mul?.factor) ?? 1) > 1 && matchesWhen(mul?.when, ctx))
+    for (const win of windows) {
+      factors.add(win.factor)
+      const key = `${win.days.join(",")}|${win.ranges.map((range) => range.join("-")).join(",")}|${win.factor}`
+      const group = groups.get(key) ?? { days: win.days, ranges: win.ranges, active: false }
+      group.active = group.active || active
+      groups.set(key, group)
+    }
+  }
+  if (affected === 0 || groups.size === 0) return null
+  const list = [...groups.values()]
+  const schedules = [
+    ...new Set(
+      list.map(
+        (group) =>
+          `${formatDays(group.days)} ${group.ranges
+            .map(([start, end]) => `${formatUtcMinutes(start)}–${formatUtcMinutes(end)}`)
+            .join(", ")} UTC`,
+      ),
+    ),
+  ]
+  const factorText = [...factors]
+    .sort((a, b) => a - b)
+    .map((factor) => `×${Number.isInteger(factor) ? factor : Number(factor.toFixed(2))}`)
+    .join("/")
+  const active = list.some((group) => group.active)
+  return {
+    tone: active ? "peak" : "off-peak",
+    label: active ? `On-peak now (${factorText})` : "Off-peak now",
+    detail: `On-peak: ${schedules.join("; ")} (${allDeepseek ? "DeepSeek Go" : "Go models"} ${factorText}) · Off-peak: all other times`,
+  }
+}
+
 function rawFromData(data) {
   let parsed = data
   if (typeof parsed === "string") {

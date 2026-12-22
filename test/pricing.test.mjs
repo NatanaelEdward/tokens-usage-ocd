@@ -11,7 +11,7 @@ import {
   GO_MODELS_URL,
   goPricesCachePath,
 } from "../pricing.js"
-import { parseRows, formatCost } from "../usage.js"
+import { parseRows, formatCost, peakPricingNotice } from "../usage.js"
 
 const deepseek = BUNDLED_GO_PRICES.find((m) => m.id === "deepseek-v4.1-flash")
 const luna = BUNDLED_GO_PRICES.find((m) => m.id === "gpt-6-luna")
@@ -162,4 +162,26 @@ test("formatCost shows <$0.01 for tiny non-zero costs", () => {
   assert.equal(formatCost(0), "$0.00")
   assert.equal(formatCost(0.0049), "<$0.01")
   assert.equal(formatCost(0.005), "$0.01")
+})
+
+test("peakPricingNotice describes the bundled DeepSeek peak windows and active state", () => {
+  // Monday 02:00 UTC is inside the 01:00-04:00 peak window.
+  assert.deepEqual(peakPricingNotice(BUNDLED_GO_PRICES, utc(2026, 12, 21, 2)), {
+    tone: "peak",
+    label: "On-peak now (×2)",
+    detail: "On-peak: Mon–Fri 01:00–04:00, 06:00–10:00 UTC (DeepSeek Go ×2) · Off-peak: all other times",
+  })
+  // Monday 04:00 UTC and Sunday 02:00 UTC are off-peak.
+  for (const at of [utc(2026, 12, 21, 4), utc(2026, 12, 20, 2)]) {
+    assert.deepEqual(peakPricingNotice(BUNDLED_GO_PRICES, at), {
+      tone: "off-peak",
+      label: "Off-peak now",
+      detail: "On-peak: Mon–Fri 01:00–04:00, 06:00–10:00 UTC (DeepSeek Go ×2) · Off-peak: all other times",
+    })
+  }
+})
+
+test("peakPricingNotice is null when no Go model has a peak multiplier", () => {
+  assert.equal(peakPricingNotice([], utc(2026, 12, 21, 2)), null)
+  assert.equal(peakPricingNotice([luna, muse], utc(2026, 12, 21, 2)), null)
 })

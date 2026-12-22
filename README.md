@@ -2,7 +2,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-lightweight-by-design)
-[![tests](https://img.shields.io/badge/tests-43%20passing-brightgreen.svg)](#development)
+[![tests](https://img.shields.io/badge/tests-46%20passing-brightgreen.svg)](#development)
 [![OpenCode](https://img.shields.io/badge/OpenCode-2.6.x-7aa2f7.svg)](#install)
 
 **A lightweight [OpenCode](https://opencode.ai) plugin that shows what you actually spend — real token usage and accurate OpenCode Go cost, per session, day, week and month.**
@@ -18,7 +18,7 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 ## Why lightweight by design
 
 - **0 dependencies** — no npm packages; plain JavaScript.
-- **~62 KB total** — ~54 KB of code (7 small files, no build step) plus a 7 KB bundled price snapshot.
+- **~69 KB total** — ~62 KB of code (7 small files, no build step) plus a 7 KB bundled price snapshot.
 - **Read-only** — one SQLite query against `opencode.db` per report; nothing in OpenCode is modified, no background service, no HTTP port. SQLite extracts only the fields needed (model, tokens, cost, timestamp) in one pass, and the result is cached in memory until the database files change (~30 ms repeat views on a 16k-step DB).
 - **No polling** — the panel fetches only when you open it, switch tabs, press **Refresh**, or a turn finishes.
 - **0 tokens to view** — `/tokens` opens the Desktop panel at the requested tab; it never posts a message or starts a model turn.
@@ -32,6 +32,7 @@ No accounts. No telemetry. No npm dependencies. No daemon, no local ports, no po
 - **Accurate OpenCode Go pricing:** per-request cost from the official public Go catalog — per-1M rates, reasoning billed as output, cache read/write rates, context-size tier overrides, and time-of-day multipliers (e.g. DeepSeek V4.1 Flash ×2 on Mon–Fri, UTC 01:00–04:00 and 06:00–10:00). Non-Go providers keep OpenCode's recorded cost; free models are `$0.00`; tiny non-zero costs show `<$0.01`.
 - **No token cost to view:** `/tokens` is a Desktop GUI slash command: it opens the panel at the requested tab and never puts anything in the session inbox or model context.
 - **Desktop panel:** a "Tokens" session panel with tabs **Summary · All time · Session · All sessions · Days · Weeks · Months · Models** — KPI cards on top (today/week/month/session, or totals with cached/steps hints), cost-sorted rows with cost Share %, a highlighted TOTAL row, wrapped footnotes, a Refresh button, and auto-refresh when a turn finishes.
+- **Peak-hour notice:** a compact bar at the bottom of every panel tab shows the Go on-peak windows (currently Mon–Fri 01:00–04:00, 06:00–10:00 UTC, DeepSeek Go ×2) and that all other times are off-peak, plus whether it is on-peak or off-peak right now. It is derived from the Go price catalog and evaluated in UTC, so the same hours and state apply in every country and timezone.
 - **No telemetry, no third-party dependencies.**
 
 ## Screenshots
@@ -148,7 +149,7 @@ test/            node:test suites (usage, db, pricing, gui)
 ## Development
 
 ```powershell
-npm test        # node --test (43 tests)
+npm test        # node --test (46 tests)
 ```
 
 Tests use fixture databases built with `node:sqlite` and run on Node 22.6+. The server plugin itself runs inside OpenCode's Bun runtime and uses `bun:sqlite` when available.

@@ -8,6 +8,7 @@ import {
   containsReport,
   HELP_TEXT,
   parseRows,
+  peakPricingNotice,
   viewForArgs,
   withoutReportMessages,
 } from "./usage.js"
@@ -44,6 +45,16 @@ const UsageTrackerRpc = Rpc.define({
           },
           heading: { type: "string" },
           notes: { type: "array", items: { type: "string" } },
+          notice: {
+            type: "object",
+            properties: {
+              tone: { type: "string", enum: ["peak", "off-peak"] },
+              label: { type: "string" },
+              detail: { type: "string" },
+            },
+            required: ["tone", "label", "detail"],
+            additionalProperties: false,
+          },
           table: {
             type: "object",
             properties: {
@@ -94,13 +105,16 @@ async function reportFor(view, sessionID) {
   if (view === "help") return { title: "Token usage commands", lines: HELP_TEXT.split("\n") }
   const [{ rows, sessions }, prices] = await Promise.all([loadUsageData(), loadGoPrices()])
   const entries = parseRows(rows, { goPrices: prices.models })
-  const report = buildReport(view, { entries, sessions, sessionID, now: Date.now() })
+  const now = Date.now()
+  const report = buildReport(view, { entries, sessions, sessionID, now })
+  const notice = peakPricingNotice(prices.models, now)
   return {
     title: report.title,
     lines: report.lines,
     ...(Array.isArray(report.cards) ? { cards: report.cards } : {}),
     ...(typeof report.heading === "string" ? { heading: report.heading } : {}),
     ...(Array.isArray(report.notes) ? { notes: report.notes } : {}),
+    ...(notice ? { notice } : {}),
     ...(report.table ? { table: report.table } : {}),
   }
 }

@@ -70,6 +70,7 @@ module.exports = plugin.defineWindow((ctx) => {
         cards: [],
         heading: "",
         notes: [],
+        notice: null,
         table: null,
         loading: false,
         queued: false,
@@ -99,11 +100,13 @@ module.exports = plugin.defineWindow((ctx) => {
           : []
         state.heading = typeof output.heading === "string" ? output.heading : ""
         state.notes = Array.isArray(output.notes) ? output.notes.filter((note) => typeof note === "string") : []
+        state.notice = sanitizeNotice(output.notice)
         state.table = sanitizeTable(output.table)
         state.loadedKey = key
         state.failedKey = ""
       } catch (error) {
         state.error = error && error.message ? error.message : String(error)
+        state.notice = null
         state.failedKey = key
       } finally {
         state.loading = false
@@ -131,6 +134,12 @@ module.exports = plugin.defineWindow((ctx) => {
       state.failedKey = ""
     }
     changed.Fire()
+  }
+
+  function sanitizeNotice(raw) {
+    if (!raw || (raw.tone !== "peak" && raw.tone !== "off-peak")) return null
+    if (typeof raw.label !== "string" || raw.label === "" || typeof raw.detail !== "string" || raw.detail === "") return null
+    return { tone: raw.tone, label: raw.label, detail: raw.detail }
   }
 
   function sanitizeTable(raw) {
@@ -215,6 +224,44 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
     )
     return ui.col({ key: "table", w: "full", gap: 0 }, [headRow, ui.divider({ key: "thead-rule", w: "full", mx: 1, my: 2 }), ...bodyRows])
+  }
+
+  function pricingNoticeNode(notice) {
+    const peak = notice.tone === "peak"
+    return ui.row(
+      {
+        key: "pricing-notice",
+        w: "full",
+        gap: 8,
+        px: 10,
+        py: 6,
+        radius: 6,
+        fill: peak ? "status-warning-bg" : "status-success-bg",
+        border: "border-weak",
+        borderWidth: 1,
+        align: "start",
+        minW: 0,
+      },
+      [
+        ui.text(notice.label, {
+          key: "pricing-notice-label",
+          size: 11,
+          lineHeight: 16,
+          weight: "semibold",
+          color: peak ? "status-warning" : "status-success",
+          noWrap: true,
+        }),
+        ui.text(notice.detail, {
+          key: "pricing-notice-detail",
+          size: 11,
+          lineHeight: 16,
+          color: "text-muted",
+          grow: 1,
+          minW: 0,
+          wrap: true,
+        }),
+      ],
+    )
   }
 
   function headingNode(text) {
@@ -348,12 +395,16 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.text("Updates when a turn finishes", { size: 11, color: "text-muted", noWrap: true }),
       ])
 
-      return ui.col({ w: "full", h: "full", minH: 0, fill: "bg-base", color: "text-base" }, [
+      const rootChildren = [
         ui.col({ w: "full", gap: 8, px: 3, pt: 3, pb: 2 }, [header, tabs]),
         ui.divider({ w: "full", mx: 0, my: 0 }),
         body,
-        footer,
-      ])
+      ]
+      if (state.notice) {
+        rootChildren.push(ui.col({ key: "notice-wrap", w: "full", px: 3, pb: 2 }, [pricingNoticeNode(state.notice)]))
+      }
+      rootChildren.push(footer)
+      return ui.col({ w: "full", h: "full", minH: 0, fill: "bg-base", color: "text-base" }, rootChildren)
     })
   }
 

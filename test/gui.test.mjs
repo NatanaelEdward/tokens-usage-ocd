@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 
 // Loads the Desktop GUI half with stub host services so the slash command can be driven without Desktop.
-function loadGui() {
+function loadGui(options = {}) {
   const source = readFileSync(new URL("../gui/init.js", import.meta.url), "utf8")
   const calls = { rpc: [], opened: [], toasts: [], commands: [], panels: [] }
   let panel = null
+  const reportOutput = options.report ?? { title: "Token usage", lines: ["ok"] }
 
   const services = {
     Server: {
@@ -16,7 +17,7 @@ function loadGui() {
         if (input?.view === "help") {
           return Promise.resolve({ ok: true, json: { title: "Token usage commands", lines: ["  /tokens", "  /tokens day"] } })
         }
-        return Promise.resolve({ ok: true, json: { title: "Token usage", lines: ["ok"] } })
+        return Promise.resolve({ ok: true, json: reportOutput })
       },
       OnEvent: () => ({ Connect: () => {} }),
     },
@@ -97,6 +98,38 @@ test("/tokens help shows command help as a toast instead of posting", async () =
   assert.equal(calls.toasts[0].title, "Token usage commands")
   assert.ok(calls.toasts[0].description.includes("/tokens day"))
   assert.equal(calls.rpc.map((call) => call.input.view).join(","), "help,help")
+})
+
+test("panel shows the peak-pricing notice returned by the report RPC", async () => {
+  const notice = {
+    tone: "peak",
+    label: "On-peak now (×2)",
+    detail: "On-peak: Mon–Fri 01:00–04:00, 06:00–10:00 UTC (DeepSeek Go ×2) · Off-peak: all other times",
+  }
+  const { calls, panel } = loadGui({ report: { title: "Token usage", lines: ["ok"], notice } })
+  const view = { Memo: (_key, _version, build) => build(), Handler: (fn) => fn }
+  calls.commands[0].run("summary")
+  panel.render(view, { sessionId: "ses_test", active: true })
+  await flush()
+  const tree = panel.render(view, { sessionId: "ses_test", active: true })
+  const nodes = []
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return
+    nodes.push(node)
+    if (Array.isArray(node.b)) node.b.forEach(walk)
+    if (Array.isArray(node.children)) node.children.forEach(walk)
+  }
+  walk(tree)
+  assert.ok(nodes.some((node) => node.kind === "text" && node.a === notice.label), "notice label rendered")
+  assert.ok(nodes.some((node) => node.kind === "text" && node.a === notice.detail), "notice detail rendered")
+  const banner = nodes.find((node) => node.kind === "row" && node.a && node.a.key === "pricing-notice")
+  assert.ok(banner, "notice container rendered")
+  assert.equal(banner.a.fill, "status-warning-bg")
+  const wrappers = tree.b
+  const noticeIndex = wrappers.findIndex((node) => node && node.a && node.a.key === "notice-wrap")
+  const contentIndex = wrappers.findIndex((node) => node && node.a && node.a.key === "content")
+  assert.ok(noticeIndex > contentIndex, "notice sits below the panel content")
+  assert.equal(noticeIndex, wrappers.length - 2, "notice sits just above the footer")
 })
 
 test("server plugin registers no /tokens command and posts nothing to the session", () => {
