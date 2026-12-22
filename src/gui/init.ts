@@ -1,6 +1,7 @@
 // Desktop GUI part: a "Tokens" session panel. It only reads data through the plugin's own RPC.
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
+import { PAGE_SIZE, clampPage, nextSort, pageCount, pageLabel, sortRows, type SortState } from "./table.ts"
 
 const RPC_ID = "usage-tracker"
 const PANEL_ID = "tokens"
@@ -58,11 +59,15 @@ interface ReportTableRow {
   readonly cells: string[]
   readonly accent: boolean
   readonly muted: boolean
+  readonly sort?: (string | number)[]
 }
 
 interface ReportTable {
   readonly columns: ReportTableColumn[]
   readonly rows: ReportTableRow[]
+  readonly dataRows?: ReportTableRow[]
+  readonly totalRow?: ReportTableRow
+  readonly defaultSort?: SortState
 }
 
 interface ReportState {
@@ -74,6 +79,8 @@ interface ReportState {
   notes: string[]
   notice: ReportNotice | null
   table: ReportTable | null
+  sort: SortState | null
+  page: number
   loading: boolean
   queued: boolean
   loadedKey: string
@@ -136,6 +143,40 @@ function sanitizeNotice(raw: unknown): ReportNotice | null {
   return { tone: raw.tone, label: raw.label, detail: raw.detail }
 }
 
+function sanitizeRow(raw: unknown): ReportTableRow | null {
+  if (!isRecord(raw) || !Array.isArray(raw.cells)) return null
+  const sort = Array.isArray(raw.sort)
+    ? raw.sort.map((value) =>
+        typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? value : "",
+      )
+    : undefined
+  return {
+    cells: raw.cells.map((cell) => String(cell)),
+    accent: raw.accent === true,
+    muted: raw.muted === true,
+    ...(sort ? { sort } : {}),
+  }
+}
+
+function sanitizeRows(raw: unknown): ReportTableRow[] {
+  if (!Array.isArray(raw)) return []
+  const rows: ReportTableRow[] = []
+  for (const row of raw) {
+    const clean = sanitizeRow(row)
+    if (clean) rows.push(clean)
+  }
+  return rows
+}
+
+function sanitizeDefaultSort(raw: unknown, columnCount: number): SortState | undefined {
+  if (!isRecord(raw)) return undefined
+  const column = raw.column
+  const dir = raw.dir
+  if (typeof column !== "number" || !Number.isInteger(column) || column < 0 || column >= columnCount) return undefined
+  if (dir !== "asc" && dir !== "desc") return undefined
+  return { column, dir }
+}
+
 function sanitizeTable(raw: unknown): ReportTable | null {
   if (!isRecord(raw) || !Array.isArray(raw.columns) || !Array.isArray(raw.rows)) return null
   const columns: ReportTableColumn[] = []
@@ -147,17 +188,21 @@ function sanitizeTable(raw: unknown): ReportTable | null {
       mono: column.mono === true,
     })
   }
-  const rows: ReportTableRow[] = []
-  for (const row of raw.rows) {
-    if (!isRecord(row) || !Array.isArray(row.cells)) continue
-    rows.push({
-      cells: row.cells.map((cell) => String(cell)),
-      accent: row.accent === true,
-      muted: row.muted === true,
-    })
+  const legacyRows = sanitizeRows(raw.rows)
+  const explicitDataRows = Array.isArray(raw.dataRows) ? sanitizeRows(raw.dataRows) : undefined
+  const explicitTotal = sanitizeRow(raw.totalRow)
+  const legacyTotal = legacyRows.find((row) => row.accent)
+  const totalRow = explicitTotal ?? legacyTotal
+  const dataRows = explicitDataRows ?? legacyRows.filter((row) => row !== legacyTotal)
+  if (columns.length < 2 || (legacyRows.length === 0 && dataRows.length === 0)) return null
+  const defaultSort = sanitizeDefaultSort(raw.defaultSort, columns.length)
+  return {
+    columns,
+    rows: legacyRows,
+    dataRows,
+    ...(totalRow ? { totalRow } : {}),
+    ...(defaultSort ? { defaultSort } : {}),
   }
-  if (columns.length < 2 || rows.length === 0) return null
-  return { columns, rows }
 }
 
 function wrapText(text: string, max: number): string[] {
@@ -208,47 +253,113 @@ function cardNode(card: ReportCard, index: number): UiNode {
 
 // Renders the structured table as real flex rows: flexible truncated label column, fixed-width
 // right-aligned numeric columns. (ui.rich collapses runs of spaces, so padded text columns misalign.)
-function renderTable(table: ReportTable): UiNode {
+function renderTable(
+  table: ReportTable,
+  currentSort: SortState | null,
+  currentPage: number,
+  onSort: (column: number) => void,
+  onPage: (page: number) => void,
+): UiNode {
   const cols = table.columns
+  const defaultSort =
+    table.defaultSort && table.defaultSort.column >= 0 && table.defaultSort.column < cols.length
+      ? table.defaultSort
+      : null
+  const effectiveSort =
+    currentSort && currentSort.column >= 0 && currentSort.column < cols.length ? currentSort : defaultSort
+  const rows = table.dataRows ?? table.rows.filter((row) => !row.accent)
+  const totalRow = table.totalRow ?? table.rows.find((row) => row.accent) ?? null
+  const sorted = sortRows(rows, effectiveSort)
+  const total = sorted.length
+  const page = clampPage(currentPage, total)
+  const pages = pageCount(total)
+  const pageRows = sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+  const widthRows = totalRow ? [...rows, totalRow] : rows
   const widths = cols.map((col, ci) => {
     if (ci === 0) return 0
-    const longest = Math.max(col.title.length, ...table.rows.map((row) => (row.cells[ci] || "").length))
+    const longest = Math.max(col.title.length + 2, ...widthRows.map((row) => String(row.cells[ci] ?? "").length))
     return Math.ceil(longest * (col.mono ? MONO_CHAR : UI_CHAR)) + 4
   })
-  const cell = (
-    text: string,
-    col: ReportTableColumn,
-    ci: number,
-    row: ReportTableRow | null,
-    isHeader: boolean,
-    key: string,
-  ): UiNode => {
-    const color: Color = isHeader ? "text-muted" : row && row.accent ? "accent" : row && row.muted ? "text-muted" : "text-base"
+  const cell = (text: string, col: ReportTableColumn, ci: number, row: ReportTableRow, key: string): UiNode => {
+    const color: Color = row.accent ? "accent" : row.muted ? "text-muted" : "text-base"
     const base: UiTextProps = {
       key,
-      size: isHeader ? 11 : 12,
+      size: 12,
       lineHeight: 18,
       noWrap: true,
       color,
       mono: col.mono === true,
-      ...(row && row.accent ? { weight: "semibold" as const } : {}),
+      ...(row.accent ? { weight: "semibold" as const } : {}),
     }
     if (ci === 0) {
       return ui.text(text, { ...base, grow: 1, shrink: true, minW: 0, truncate: true })
     }
     return ui.text(text, { ...base, w: widths[ci], textAlign: col.align === "right" ? "end" : "start", tabular: true })
   }
+  const headCells = cols.map((col, ci) => {
+    const active = effectiveSort?.column === ci
+    const arrow = active ? (effectiveSort.dir === "asc" ? " ↑" : " ↓") : ""
+    const props = {
+      key: "sort-" + ci,
+      text: col.title + arrow,
+      variant: "ghost" as const,
+      size: "small" as const,
+      onPress: () => onSort(ci),
+    }
+    if (ci === 0) return ui.button({ ...props, grow: 1, shrink: true, minW: 0 })
+    return ui.button({ ...props, w: widths[ci] })
+  })
   const headRow = ui.row(
     { key: "thead", w: "full", gap: 8, px: 1, py: 2, align: "center" },
-    cols.map((col, ci) => cell(col.title, col, ci, null, true, "th-" + ci)),
+    headCells,
   )
-  const bodyRows = table.rows.map((row, ri) =>
+  const bodyRows = pageRows.map((row, ri) =>
     ui.row(
       { key: "tr-" + ri, w: "full", gap: 8, px: 1, py: 2, align: "center" },
-      cols.map((col, ci) => cell(String(row.cells[ci] == null ? "" : row.cells[ci]), col, ci, row, false, "td-" + ri + "-" + ci)),
+      cols.map((col, ci) => cell(String(row.cells[ci] == null ? "" : row.cells[ci]), col, ci, row, "td-" + ri + "-" + ci)),
     ),
   )
-  return ui.col({ key: "table", w: "full", gap: 0 }, [headRow, ui.divider({ key: "thead-rule", w: "full", mx: 1, my: 2 }), ...bodyRows])
+  const children: UiNode[] = [
+    headRow,
+    ui.divider({ key: "thead-rule", w: "full", mx: 1, my: 2 }),
+    ...bodyRows,
+  ]
+  if (totalRow) {
+    children.push(ui.divider({ key: "total-rule", w: "full", mx: 1, my: 2 }))
+    children.push(
+      ui.row(
+        { key: "tr-total", w: "full", gap: 8, px: 1, py: 2, align: "center" },
+        cols.map((col, ci) =>
+          cell(String(totalRow.cells[ci] == null ? "" : totalRow.cells[ci]), col, ci, totalRow, "td-total-" + ci),
+        ),
+      ),
+    )
+  }
+  children.push(
+    ui.row(
+      { key: "pagination", w: "full", gap: 8, px: 1, py: 2, align: "center", justify: "between" },
+      [
+        ui.button({
+          key: "page-prev",
+          text: "Prev",
+          variant: "ghost",
+          size: "small",
+          disabled: page <= 0,
+          onPress: () => onPage(clampPage(page - 1, total)),
+        }),
+        ui.text(pageLabel(page, total), { key: "page-label", size: 11, lineHeight: 18, color: "text-muted", noWrap: true }),
+        ui.button({
+          key: "page-next",
+          text: "Next",
+          variant: "ghost",
+          size: "small",
+          disabled: page >= pages - 1,
+          onPress: () => onPage(clampPage(page + 1, total)),
+        }),
+      ],
+    ),
+  )
+  return ui.col({ key: "table", w: "full", gap: 0 }, children)
 }
 
 function pricingNoticeNode(notice: ReportNotice): UiNode {
@@ -368,6 +479,8 @@ export default plugin.defineWindow((ctx) => {
         notes: [],
         notice: null,
         table: null,
+        sort: null,
+        page: 0,
         loading: false,
         queued: false,
         loadedKey: "",
@@ -439,6 +552,8 @@ export default plugin.defineWindow((ctx) => {
       state.loading ? "1" : "0",
       sessionId,
       state.error || "",
+      state.page,
+      state.sort ? state.sort.column + ":" + state.sort.dir : "default",
     ].join("|")
 
     return view.Memo("usage-tracker:" + sessionId, revision, () => {
@@ -463,6 +578,8 @@ export default plugin.defineWindow((ctx) => {
           const next = event && event.value
           if (typeof next !== "string" || next === state.view) return
           state.view = next as ReportViewId
+          state.sort = null
+          state.page = 0
           state.loadedKey = ""
           state.failedKey = ""
           changed.Fire()
@@ -485,7 +602,28 @@ export default plugin.defineWindow((ctx) => {
         }
         if (state.table) {
           if (state.heading) children.push(headingNode(state.heading))
-          children.push(renderTable(state.table))
+          const defaultSort =
+            state.table.defaultSort && state.table.defaultSort.column < state.table.columns.length
+              ? state.table.defaultSort
+              : null
+          const activeSort =
+            state.sort && state.sort.column < state.table.columns.length ? state.sort : defaultSort
+          children.push(
+            renderTable(
+              state.table,
+              state.sort,
+              state.page,
+              (column) => {
+                state.sort = nextSort(activeSort, column)
+                state.page = 0
+                changed.Fire()
+              },
+              (page) => {
+                state.page = page
+                changed.Fire()
+              },
+            ),
+          )
           if (state.notes.length > 0) {
             children.push(ui.col({ key: "notes", w: "full", gap: 0, mt: 2 }, notesNodes(state.notes)))
           }
@@ -518,6 +656,8 @@ export default plugin.defineWindow((ctx) => {
     if (!session || typeof session.id !== "string" || session.id === "") return
     const state = stateFor(session.id)
     state.view = view
+    state.sort = null
+    state.page = 0
     state.loadedKey = ""
     state.failedKey = ""
     changed.Fire()

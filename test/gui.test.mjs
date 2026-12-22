@@ -58,6 +58,61 @@ function loadGui(options = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
+function nodesOf(tree) {
+  const nodes = []
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return
+    if (node.kind) nodes.push(node)
+    if (Array.isArray(node.b)) node.b.forEach(walk)
+    if (Array.isArray(node.children)) node.children.forEach(walk)
+  }
+  walk(tree)
+  return nodes
+}
+
+function findButton(tree, key) {
+  return nodesOf(tree).find((node) => node.kind === "button" && node.a && node.a.key === key)
+}
+
+function textValues(tree, pattern) {
+  return nodesOf(tree)
+    .filter((node) => node.kind === "text" && typeof node.a === "string" && (!pattern || pattern.test(node.a)))
+    .map((node) => node.a)
+}
+
+function tableFixture(count = 12) {
+  const dataRows = Array.from({ length: count }, (_, i) => {
+    const n = i + 1
+    const label = "row-" + String(n).padStart(2, "0")
+    return { cells: [label, String(count + 1 - n)], sort: [label, count + 1 - n] }
+  })
+  const total = dataRows.reduce((sum, row) => sum + row.sort[1], 0)
+  return {
+    columns: [
+      { title: "Name", align: "left", mono: false },
+      { title: "Count", align: "right", mono: true },
+    ],
+    rows: dataRows.slice(0, 10).map((row) => ({ cells: row.cells })).concat([{ cells: ["TOTAL", String(total)], accent: true }]),
+    dataRows,
+    totalRow: { cells: ["TOTAL", String(total)], accent: true },
+    defaultSort: { column: 1, dir: "desc" },
+  }
+}
+
+async function renderPanel(panel, view) {
+  panel.render(view, { sessionId: "ses_test", active: true })
+  await flush()
+  return panel.render(view, { sessionId: "ses_test", active: true })
+}
+
+async function refreshPanel(panel, view) {
+  const tree = await renderPanel(panel, view)
+  const button = nodesOf(tree).find((node) => node.kind === "button" && node.a && node.a.text === "Refresh")
+  assert.ok(button, "Refresh button rendered")
+  button.a.onPress({})
+  return renderPanel(panel, view)
+}
+
 test("/tokens is a GUI slash command that opens the panel at the requested view without posting", async () => {
   const { calls, panel } = loadGui()
   assert.equal(calls.commands.length, 1)
@@ -132,6 +187,92 @@ test("panel shows the peak-pricing notice returned by the report RPC", async () 
   const contentIndex = wrappers.findIndex((node) => node && node.a && node.a.key === "content")
   assert.ok(noticeIndex > contentIndex, "notice sits below the panel content")
   assert.equal(noticeIndex, wrappers.length - 2, "notice sits just above the footer")
+})
+
+test("panel sorts and paginates full table rows while keeping TOTAL pinned", async () => {
+  const report = { title: "Token usage", lines: ["ok"], table: tableFixture(12) }
+  const { calls, panel } = loadGui({ report })
+  const view = { Memo: (_key, _version, build) => build(), Handler: (fn) => fn }
+  calls.commands[0].run("models")
+  let tree = await renderPanel(panel, view)
+
+  assert.deepEqual(textValues(tree, /^row-\d\d$/), Array.from({ length: 10 }, (_, i) => "row-" + String(i + 1).padStart(2, "0")))
+  assert.ok(textValues(tree).includes("TOTAL"))
+  assert.ok(textValues(tree).includes("Page 1 of 2 · 12 rows"))
+  assert.equal(findButton(tree, "page-prev").a.disabled, true)
+  assert.equal(findButton(tree, "page-next").a.disabled, false)
+
+  findButton(tree, "page-next").a.onPress({})
+  tree = await renderPanel(panel, view)
+  assert.deepEqual(textValues(tree, /^row-\d\d$/), ["row-11", "row-12"])
+  assert.ok(textValues(tree).includes("TOTAL"))
+  assert.ok(textValues(tree).includes("Page 2 of 2 · 12 rows"))
+  assert.equal(findButton(tree, "page-prev").a.disabled, false)
+  assert.equal(findButton(tree, "page-next").a.disabled, true)
+
+  findButton(tree, "sort-1").a.onPress({})
+  tree = await renderPanel(panel, view)
+  assert.deepEqual(
+    textValues(tree, /^row-\d\d$/),
+    Array.from({ length: 10 }, (_, i) => "row-" + String(12 - i).padStart(2, "0")),
+  )
+  assert.ok(textValues(tree).includes("Page 1 of 2 · 12 rows"))
+  assert.equal(findButton(tree, "sort-1").a.text, "Count ↑")
+
+  findButton(tree, "sort-1").a.onPress({})
+  tree = await renderPanel(panel, view)
+  assert.deepEqual(textValues(tree, /^row-\d\d$/), Array.from({ length: 10 }, (_, i) => "row-" + String(i + 1).padStart(2, "0")))
+  assert.equal(findButton(tree, "sort-1").a.text, "Count ↓")
+})
+
+test("panel resets page and sort when switching tabs", async () => {
+  const report = { title: "Token usage", lines: ["ok"], table: tableFixture(12) }
+  const { calls, panel } = loadGui({ report })
+  const view = { Memo: (_key, _version, build) => build(), Handler: (fn) => fn }
+  calls.commands[0].run("sessions")
+  let tree = await renderPanel(panel, view)
+  findButton(tree, "page-next").a.onPress({})
+  tree = await renderPanel(panel, view)
+  assert.ok(textValues(tree).includes("Page 2 of 2 · 12 rows"))
+  const tabs = nodesOf(tree).find((node) => node.kind === "tabs")
+  tabs.a.onChange({ value: "models" })
+  tree = await renderPanel(panel, view)
+  assert.ok(textValues(tree).includes("Page 1 of 2 · 12 rows"))
+  assert.equal(textValues(tree, /^row-\d\d$/)[0], "row-01")
+})
+
+test("panel falls back to legacy table rows and clamps page after refresh shrinks rows", async () => {
+  const legacy = {
+    columns: [
+      { title: "Model", align: "left", mono: true },
+      { title: "Total", align: "right", mono: true },
+    ],
+    rows: [
+      { cells: ["model-a", "5"] },
+      { cells: ["other (2 models)", "3"], muted: true },
+      { cells: ["TOTAL", "8"], accent: true },
+    ],
+  }
+  const legacyGui = loadGui({ report: { title: "Token usage", lines: ["ok"], table: legacy } })
+  const view = { Memo: (_key, _version, build) => build(), Handler: (fn) => fn }
+  legacyGui.calls.commands[0].run("models")
+  const legacyTree = await renderPanel(legacyGui.panel, view)
+  assert.ok(textValues(legacyTree).includes("model-a"))
+  assert.ok(textValues(legacyTree).includes("other (2 models)"))
+  assert.ok(textValues(legacyTree).includes("TOTAL"))
+  assert.ok(textValues(legacyTree).includes("Page 1 of 1 · 2 rows"))
+
+  const report = { title: "Token usage", lines: ["ok"], table: tableFixture(12) }
+  const { calls, panel } = loadGui({ report })
+  calls.commands[0].run("models")
+  let tree = await renderPanel(panel, view)
+  findButton(tree, "page-next").a.onPress({})
+  tree = await renderPanel(panel, view)
+  assert.ok(textValues(tree).includes("Page 2 of 2 · 12 rows"))
+  report.table = tableFixture(3)
+  tree = await refreshPanel(panel, view)
+  assert.ok(textValues(tree).includes("Page 1 of 1 · 3 rows"))
+  assert.deepEqual(textValues(tree, /^row-\d\d$/), ["row-01", "row-02", "row-03"])
 })
 
 test("server plugin registers no /tokens command and posts nothing to the session", () => {

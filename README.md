@@ -2,7 +2,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-lightweight-by-design)
-[![tests](https://img.shields.io/badge/tests-46%20passing-brightgreen.svg)](#development)
+[![tests](https://img.shields.io/badge/tests-59%20passing-brightgreen.svg)](#development)
 [![OpenCode](https://img.shields.io/badge/OpenCode-2.6.x-7aa2f7.svg)](#install)
 
 **A lightweight [OpenCode](https://opencode.ai) plugin that shows what you actually spend — real token usage and accurate OpenCode Go cost, per session, day, week and month.**
@@ -28,10 +28,10 @@ No accounts. No telemetry. No runtime npm dependencies. No daemon, no local port
 ## Features
 
 - **Real usage, not context:** sums the `tokens` recorded on every assistant request and every compaction request in OpenCode's local database (`opencode.db`, opened read-only). Context-window snapshots are ignored.
-- **Views:** summary (today, this week, this month, this session, all time); per-day (14 newest active days + `other` + TOTAL), per-week (12, Monday start) and per-month (12) with the same `other` + TOTAL tail; **current session** with per-model breakdown, cost Share % and TOTAL; **all sessions** (top 15 by cost + `other` + TOTAL; subagents rolled into their parent without double counting); and **models** by cost (top 10 + `other` + TOTAL, cost Share %). A model id offered by both `opencode` and `opencode-go` is tagged `(zen)` / `(go)` so rows stay distinct.
+- **Views:** summary (today, this week, this month, this session, all time); per-day (14 newest active days + `other` + TOTAL), per-week (12, Monday start) and per-month (12) with the same `other` + TOTAL tail; **current session** with per-model breakdown, cost Share % and TOTAL; **all sessions** (top 15 by cost + `other` + TOTAL; subagents rolled into their parent without double counting); and **models** by cost (top 10 + `other` + TOTAL, cost Share %). A model id offered by both `opencode` and `opencode-go` is tagged `(zen)` / `(go)` so rows stay distinct. Text reports keep these summarized tails; Desktop panel tables show every row with sortable headers and pagination instead of `other` rows.
 - **Accurate OpenCode Go pricing:** per-request cost from the official public Go catalog — per-1M rates, reasoning billed as output, cache read/write rates, context-size tier overrides, and time-of-day multipliers (e.g. DeepSeek V4.1 Flash ×2 on Mon–Fri, UTC 01:00–04:00 and 06:00–10:00). Non-Go providers keep OpenCode's recorded cost; free models are `$0.00`; tiny non-zero costs show `<$0.01`.
 - **No token cost to view:** `/tokens` is a Desktop GUI slash command: it opens the panel at the requested tab and never puts anything in the session inbox or model context.
-- **Desktop panel:** a "Tokens" session panel with tabs **Summary · All time · Session · All sessions · Days · Weeks · Months · Models** — KPI cards on top (today/week/month/session, or totals with cached/steps hints), cost-sorted rows with cost Share %, a highlighted TOTAL row, wrapped footnotes, a Refresh button, and auto-refresh when a turn finishes.
+- **Desktop panel:** a "Tokens" session panel with tabs **Summary · All time · Session · All sessions · Days · Weeks · Months · Models** — KPI cards on top (today/week/month/session, or totals with cached/steps hints), clickable column headers for sorting, 10-row pagination over all rows with `Prev`/`Next` and `Page X of Y`, a pinned highlighted TOTAL row, wrapped footnotes, a Refresh button, and auto-refresh when a turn finishes.
 - **Peak-hour notice:** a compact bar at the bottom of every panel tab shows the Go on-peak windows (currently Mon–Fri 01:00–04:00, 06:00–10:00 UTC, DeepSeek Go ×2) and that all other times are off-peak, plus whether it is on-peak or off-peak right now. It is derived from the Go price catalog and evaluated in UTC, so the same hours and state apply in every country and timezone.
 - **No telemetry, no third-party dependencies.**
 
@@ -86,11 +86,11 @@ Type `/tokens` in any session — it opens the **Tokens** side panel at the matc
 | `/tokens` | Summary tab: Today · This week · This month · This session · All time |
 | `/tokens all` | All time tab: all-time metric breakdown |
 | `/tokens session` | Session tab: this session (+ its subagents), per model, Share % and TOTAL |
-| `/tokens sessions` | All sessions tab: top 15 sessions by cost (+ `other` + TOTAL; subagents rolled in) |
-| `/tokens models` | Models tab: models by cost across all sessions (top 10 + `other` + TOTAL, Share %) |
-| `/tokens day` | Days tab: 14 newest active days (+ `other` + TOTAL) |
-| `/tokens week` | Weeks tab: 12 newest active weeks (weeks start Monday, local time) + `other` + TOTAL |
-| `/tokens month` | Months tab: 12 newest active months + `other` + TOTAL |
+| `/tokens sessions` | All sessions tab: all root sessions by cost, sortable and paginated (subagents rolled in) |
+| `/tokens models` | Models tab: all models by cost across sessions, sortable and paginated, Share % |
+| `/tokens day` | Days tab: all active days, sortable and paginated |
+| `/tokens week` | Weeks tab: all active weeks (weeks start Monday, local time), sortable and paginated |
+| `/tokens month` | Months tab: all active months, sortable and paginated |
 | `/tokens help` | A command summary toast |
 
 ### Desktop panel
@@ -100,9 +100,11 @@ Open it from the command palette → **Tokens: Open usage panel**, or type `/tok
 - **Summary** — today, this week, this month, this session, all time.
 - **All time** — all-time metric breakdown with totals and cached/steps hints.
 - **Session** — the currently open tab's session only (plus its subagents), with one row per model, its cost **Share %** and a **TOTAL** row.
-- **All sessions** — top 15 root sessions by cost, then one `other (N sessions)` row and a **TOTAL** row; subagent sessions are rolled into their parent.
-- **Days / Weeks / Months** — newest 14 days / 12 weeks / 12 months, then an `other (N …)` row for older buckets and a **TOTAL** row.
-- **Models** — top 10 models by cost, one `other (N models)` row, and a **TOTAL** row, with cost Share %.
+- **All sessions** — all root sessions, sorted by cost by default, with a **TOTAL** row; subagent sessions are rolled into their parent.
+- **Days / Weeks / Months** — all active days / weeks / months, newest first by default, with a **TOTAL** row.
+- **Models** — all models by cost by default, with cost Share % and a **TOTAL** row.
+
+Click a column header to sort descending; click it again for ascending. Every table shows 10 rows per page with **Prev**, **Next**, and `Page X of Y · N rows`; sorting or switching tabs returns to page 1. The TOTAL row stays pinned below the page rows.
 
 The panel re-fetches on open, tab change, **Refresh**, and when a turn finishes (`session.idle`). It does not tick live mid-stream; a request appears once OpenCode has saved it.
 
@@ -160,6 +162,7 @@ src/types/bun.d.ts        Minimal Bun sqlite type declarations
 src/data/go-prices.json   Bundled snapshot of the Go price catalog
 src/gui/plugin.toml       Desktop GUI manifest (contract 1.21, capability server-rpc)
 src/gui/init.ts           Desktop "Tokens" panel and /tokens slash command
+src/gui/table.ts          Pure table sorting and pagination helpers for the GUI
 src/gui/tsconfig.json     GUI typecheck config
 tsconfig.json             Server/shared typecheck config
 docs/                     Screenshots used in this README
@@ -169,7 +172,7 @@ test/                     node:test suites (usage, db, pricing, gui)
 ## Development
 
 ```powershell
-npm test        # node --test (46 tests)
+npm test        # node --test (59 tests)
 npm install     # dev dependencies for typechecking only
 npm run typecheck
 ```
@@ -181,8 +184,8 @@ Tests use fixture databases built with `node:sqlite` and run on Node 22.18+ (Typ
 - Only sees usage recorded in this machine's OpenCode database; other OpenCode installations, devices, or harnesses using the same Go account do not appear. Use the OpenCode Console as the billing source of truth.
 - Go prices can change; the bundled snapshot is from 2026-12-20 and the runtime refreshes from the public catalog daily.
 - Weeks start Monday in local time. Period boundaries use the local timezone; Go peak multipliers use UTC as specified by the catalog.
-- Long histories never silently disappear: Models shows the top 10 by cost + an `other (N models)` row, All sessions the top 15 by cost + `other (N sessions)`, and Days/Weeks/Months their newest 14/12/12 buckets + `other (N days/weeks/months)`; each ends with a TOTAL row.
-- Models and All sessions sort by cost first, then total tokens (free models naturally fall below paid ones).
+- `/tokens` text reports never silently drop history: Models shows the top 10 by cost + an `other (N models)` row, All sessions the top 15 by cost + `other (N sessions)`, and Days/Weeks/Months their newest 14/12/12 buckets + `other (N days/weeks/months)`; each ends with a TOTAL row. The Desktop panel instead exposes every row through sortable, 10-row pages.
+- Models and All sessions default to cost first, then total tokens (free models naturally fall below paid ones); column headers can re-sort any table.
 - GUI plugin API is experimental (contract 1.21) and tied to desktop releases; this was tested on OpenCode Desktop 2.6.6.
 
 ## Uninstall
