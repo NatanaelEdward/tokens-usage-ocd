@@ -11,6 +11,7 @@ import {
   weekKey,
   monthKey,
   sessionTotals,
+  subtreeIds,
   buildViews,
   modelTotals,
   modelLabel,
@@ -196,6 +197,40 @@ test("formatCount and formatCost produce compact table cells", () => {
   assert.equal(formatCost(0), "$0.00")
   assert.equal(formatCost(0.075), "$0.08")
   assert.equal(formatCost(16.4508), "$16.45")
+})
+
+test("subtreeIds finds descendants regardless of session order and survives cycles", () => {
+  const chain = Array.from({ length: 200 }, (_, i) => ({ id: `c${i}`, parent_id: i === 0 ? null : `c${i - 1}` }))
+  const ids = subtreeIds([...chain].reverse(), "c0")
+  assert.equal(ids.size, 200)
+  assert.ok(ids.has("c199"))
+  const cyclic = subtreeIds(
+    [
+      { id: "a", parent_id: "b" },
+      { id: "b", parent_id: "a" },
+    ],
+    "a",
+  )
+  assert.equal(cyclic.size, 2)
+  assert.ok(cyclic.has("a") && cyclic.has("b"))
+  assert.deepEqual([...subtreeIds([], "missing")], ["missing"])
+})
+
+test("buildViews rolls a deep session chain up to its root", () => {
+  const now = local(2026, 12, 20, 18)
+  const sessions = Array.from({ length: 300 }, (_, i) => ({
+    id: `c${i}`,
+    title: i === 0 ? "Root" : "",
+    parent_id: i === 0 ? null : `c${i - 1}`,
+  }))
+  const entries = parseRows([row("c299", now, { input: 7 }), row("c0", now, { input: 3 }), row("c299", now, { input: 1 })])
+  const views = buildViews(entries, sessions, "c299", now)
+  assert.equal(views.sessions.length, 1)
+  assert.equal(views.sessions[0].sessionID, "c0")
+  assert.equal(views.sessions[0].title, "Root")
+  assert.equal(views.sessions[0].totals.total, 11)
+  assert.equal(views.session.total, 8)
+  assert.equal(buildViews(entries, sessions, "c0", now).session.total, 11)
 })
 
 test("session rollup follows parent links without double counting", () => {
