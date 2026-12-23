@@ -164,16 +164,16 @@ export function parseRows(rows: readonly unknown[] | undefined, options: ParseRo
     const { input, output, reasoning, cacheRead, cacheWrite, recordedCost, providerID, modelID } = raw
     if ([input, output, reasoning, cacheRead, cacheWrite].every((v) => v === undefined)) continue
     const usage = {
-      input: input ?? 0,
-      output: output ?? 0,
-      reasoning: reasoning ?? 0,
-      cacheRead: cacheRead ?? 0,
-      cacheWrite: cacheWrite ?? 0,
+      input: Math.max(0, input ?? 0),
+      output: Math.max(0, output ?? 0),
+      reasoning: Math.max(0, reasoning ?? 0),
+      cacheRead: Math.max(0, cacheRead ?? 0),
+      cacheWrite: Math.max(0, cacheWrite ?? 0),
     }
-    let cost = recordedCost ?? 0
+    let cost = Math.max(0, recordedCost ?? 0)
     if (goPrices && providerID === "opencode-go" && modelID) {
       const goModel = goPrices.get(modelID)
-      if (goModel) cost = goPriceFor(goModel, usage, at)
+      if (goModel) cost = Math.max(0, goPriceFor(goModel, usage, at))
     }
     entries.push({
       sessionID: typeof row.session_id === "string" ? row.session_id : "",
@@ -204,8 +204,16 @@ export function startOfMonth(ms: number): number {
   return new Date(d.getFullYear(), d.getMonth(), 1).getTime()
 }
 
+function yearText(year: number): string {
+  return year >= 0 && year <= 9999 ? String(year).padStart(4, "0") : String(year)
+}
+
 function dayKeyFromDate(d: Date): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  return `${yearText(d.getFullYear())}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+function monthKeyFromDate(d: Date): string {
+  return `${yearText(d.getFullYear())}-${pad2(d.getMonth() + 1)}`
 }
 
 function mondayOf(d: Date): Date {
@@ -221,8 +229,7 @@ export function weekKey(ms: number): string {
 }
 
 export function monthKey(ms: number): string {
-  const d = new Date(ms)
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`
+  return monthKeyFromDate(new Date(ms))
 }
 
 /** Session ids in the tree rooted at root (root + all descendants). */
@@ -398,7 +405,7 @@ export function buildViews(
     const d = new Date(e.at)
     addGrouped(dayMap, dayKeyFromDate(d), e)
     addGrouped(weekMap, dayKeyFromDate(mondayOf(d)), e)
-    addGrouped(monthMap, `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`, e)
+    addGrouped(monthMap, monthKeyFromDate(d), e)
   }
   const sessionRows = [...perRoot.values()].sort(
     (a, b) =>

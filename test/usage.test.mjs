@@ -199,6 +199,32 @@ test("formatCount and formatCost produce compact table cells", () => {
   assert.equal(formatCost(16.4508), "$16.45")
 })
 
+test("parseRows clamps negative token and cost values to zero", () => {
+  const now = local(2026, 12, 20)
+  const entries = parseRows([
+    row("s1", now, { input: -5, output: 10, reasoning: -1, cache: { read: -100, write: 5 } }, { cost: -2 }),
+  ])
+  assert.equal(entries.length, 1)
+  assert.deepEqual(
+    {
+      input: entries[0].input,
+      output: entries[0].output,
+      reasoning: entries[0].reasoning,
+      cacheRead: entries[0].cacheRead,
+      cacheWrite: entries[0].cacheWrite,
+      cost: entries[0].cost,
+    },
+    { input: 0, output: 10, reasoning: 0, cacheRead: 0, cacheWrite: 5, cost: 0 },
+  )
+})
+
+test("dayKey and monthKey pad years below 1000 so keys sort chronologically", () => {
+  const ancient = local(999, 1, 2)
+  assert.equal(dayKey(ancient), "0999-01-02")
+  assert.equal(monthKey(ancient), "0999-01")
+  assert.match(weekKey(ancient), /^\d{4}-\d{2}-\d{2}$/)
+})
+
 test("subtreeIds finds descendants regardless of session order and survives cycles", () => {
   const chain = Array.from({ length: 200 }, (_, i) => ({ id: `c${i}`, parent_id: i === 0 ? null : `c${i - 1}` }))
   const ids = subtreeIds([...chain].reverse(), "c0")
