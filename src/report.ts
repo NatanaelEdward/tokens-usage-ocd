@@ -117,7 +117,8 @@ function sumTotals(list: readonly TokenTotals[]): TokenTotals {
 }
 
 function truncate(text: string, max: number): string {
-  return text.length > max ? text.slice(0, max - 1) + "…" : text
+  const points = [...text]
+  return points.length > max ? points.slice(0, max - 1).join("") + "…" : text
 }
 
 function makeColumns(label: string, labelMono: boolean, withShare = false): ReportColumn[] {

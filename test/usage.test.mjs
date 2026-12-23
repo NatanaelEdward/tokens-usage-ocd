@@ -194,6 +194,10 @@ test("formatCount and formatCost produce compact table cells", () => {
   assert.equal(formatCount(308832390), "309M")
   assert.equal(formatCount(1688037388), "1.69B")
   assert.equal(formatCount(-1250), "-1.25K")
+  assert.equal(formatCount(999499), "999K")
+  assert.equal(formatCount(999999), "1M")
+  assert.equal(formatCount(999950), "1M")
+  assert.equal(formatCount(-999999), "-1M")
   assert.equal(formatCost(0), "$0.00")
   assert.equal(formatCost(0.075), "$0.08")
   assert.equal(formatCost(16.4508), "$16.45")
@@ -257,6 +261,19 @@ test("buildViews rolls a deep session chain up to its root", () => {
   assert.equal(views.sessions[0].totals.total, 11)
   assert.equal(views.session.total, 8)
   assert.equal(buildViews(entries, sessions, "c0", now).session.total, 11)
+})
+
+test("report truncation does not split a surrogate pair", () => {
+  const now = local(2026, 12, 20, 18)
+  const title = "x".repeat(26) + "😀😀😀"
+  const entries = parseRows([row("s1", now, { input: 10 })])
+  const report = buildReport("sessions", {
+    entries,
+    sessions: [{ id: "s1", title, parent_id: null }],
+    sessionID: "s1",
+    now,
+  })
+  assert.equal(report.table.dataRows[0].cells[0], "x".repeat(26) + "😀…")
 })
 
 test("session rollup follows parent links without double counting", () => {
