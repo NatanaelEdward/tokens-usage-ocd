@@ -707,5 +707,5 @@ export default plugin.defineWindow((ctx) => {
   })
 
   // Refresh the cached report when a turn finishes so the panel stays current while open.
-  Server.OnEvent("session.idle", { server: "*" }).Connect(() => refresh())
+  Server.OnEvent("session.idle").Connect(() => refresh())
 })
