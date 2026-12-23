@@ -277,7 +277,11 @@ function renderTable(
   const widthRows = totalRow ? [...rows, totalRow] : rows
   const widths = cols.map((col, ci) => {
     if (ci === 0) return 0
-    const longest = Math.max(col.title.length + 2, ...widthRows.map((row) => String(row.cells[ci] ?? "").length))
+    let longest = col.title.length + 2
+    for (const row of widthRows) {
+      const len = String(row.cells[ci] ?? "").length
+      if (len > longest) longest = len
+    }
     return Math.ceil(longest * (col.mono ? MONO_CHAR : UI_CHAR)) + 4
   })
   const cell = (text: string, col: ReportTableColumn, ci: number, row: ReportTableRow, key: string): UiNode => {

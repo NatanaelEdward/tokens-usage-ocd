@@ -43,12 +43,15 @@ export function withoutReportMessages<T extends MessageLike>(messages: readonly 
     const metadata = isRecord(message.metadata) ? message.metadata : undefined
     if (metadata?.[REPORT_METADATA_KEY] !== undefined) return []
     const content = message.content
-    if (!Array.isArray(content) || !content.some((part) => isTextPart(part) && containsReport(part.text))) {
-      return [message]
-    }
-    const nextContent = content.map((part) =>
-      isTextPart(part) && containsReport(part.text) ? { ...part, text: stripReports(part.text) } : part,
-    )
-    return [{ ...message, content: nextContent } as T]
+    if (!Array.isArray(content)) return [message]
+    let changed = false
+    const nextContent = content.map((part) => {
+      if (isTextPart(part) && containsReport(part.text)) {
+        changed = true
+        return { ...part, text: stripReports(part.text) }
+      }
+      return part
+    })
+    return changed ? [{ ...message, content: nextContent } as T] : [message]
   })
 }

@@ -131,9 +131,14 @@ function makeColumns(label: string, labelMono: boolean, withShare = false): Repo
 
 function renderTable(columns: readonly ReportColumn[], rows: readonly ReportRow[]): string[] {
   const labels = columns.map((column) => ({ label: column.title, align: column.align }))
-  const widths = labels.map((column, index) =>
-    Math.max(column.label.length, ...rows.map((row) => String(row.cells[index] ?? "").length)),
-  )
+  const widths = labels.map((column, index) => {
+    let width = column.label.length
+    for (const row of rows) {
+      const len = String(row.cells[index] ?? "").length
+      if (len > width) width = len
+    }
+    return width
+  })
   const formatRow = (cells: readonly unknown[]): string =>
     cells
       .map((cell, index) => {
