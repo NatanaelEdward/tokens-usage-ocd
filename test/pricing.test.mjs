@@ -136,6 +136,26 @@ test("loadGoPrices fetches once, caches, then serves from cache", async () => {
   }
 })
 
+test("loadGoPrices shares one in-flight fetch across concurrent calls", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "usage-tracker-prices-"))
+  const cacheFile = join(dir, "go-prices.json")
+  try {
+    let calls = 0
+    const fetchImpl = async () => {
+      calls += 1
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      return { ok: true, json: async () => ({ data: [{ id: "m1", name: "M1", cost: { text: { input: { price: 2 } } } }] }) }
+    }
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => loadGoPrices({ cacheFile, fetchImpl, now: 1_000_000 })),
+    )
+    assert.equal(calls, 1)
+    assert.ok(results.every((r) => r.source === "network" && r.models[0].id === "m1"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("loadGoPrices falls back to stale cache, then the bundled snapshot, on failure", async () => {
   const dir = mkdtempSync(join(tmpdir(), "usage-tracker-prices-"))
   const cacheFile = join(dir, "go-prices.json")

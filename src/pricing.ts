@@ -1,6 +1,6 @@
 // OpenCode Go price catalog: fetched from the public models endpoint, cached, with a bundled snapshot fallback.
 // Request: GET https://opencode.ai/inference/go/v1/models (public, no credentials sent).
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { pad2 } from "./format.ts"
@@ -424,8 +424,20 @@ function readCache(cacheFile: string): GoPriceCache | undefined {
  * Returns `{ models, source }` where models is the Go catalog array. Uses the cache when fresh,
  * otherwise fetches the public price list; on failure falls back to a stale cache or the bundled snapshot.
  */
-export async function loadGoPrices(options: LoadGoPricesOptions = {}): Promise<LoadGoPricesResult> {
+const inFlightGoPrices = new Map<string, Promise<LoadGoPricesResult>>()
+
+export function loadGoPrices(options: LoadGoPricesOptions = {}): Promise<LoadGoPricesResult> {
   const cacheFile = options.cacheFile ?? goPricesCachePath()
+  const pending = inFlightGoPrices.get(cacheFile)
+  if (pending) return pending
+  const promise = loadGoPricesUncached(options, cacheFile).finally(() => {
+    if (inFlightGoPrices.get(cacheFile) === promise) inFlightGoPrices.delete(cacheFile)
+  })
+  inFlightGoPrices.set(cacheFile, promise)
+  return promise
+}
+
+async function loadGoPricesUncached(options: LoadGoPricesOptions, cacheFile: string): Promise<LoadGoPricesResult> {
   const now = options.now ?? Date.now()
   const maxAgeMs = options.maxAgeMs ?? DAY_MS
   const cached = readCache(cacheFile)
@@ -443,7 +455,9 @@ export async function loadGoPrices(options: LoadGoPricesOptions = {}): Promise<L
     if (models.length === 0) throw new Error("empty price catalog")
     try {
       mkdirSync(dirname(cacheFile), { recursive: true })
-      writeFileSync(cacheFile, JSON.stringify({ fetchedAt: now, models }))
+      const tmpFile = `${cacheFile}.tmp-${process.pid}`
+      writeFileSync(tmpFile, JSON.stringify({ fetchedAt: now, models }))
+      renameSync(tmpFile, cacheFile)
     } catch {
       // Cache write is best effort; pricing still works from memory.
     }
